@@ -1,0 +1,23 @@
+# transit-mcp-worker
+
+Remote MCP server for Israeli public transit, running on Cloudflare Workers.
+
+- Endpoint: `https://<worker-host>/mcp` (Streamable HTTP, stateless, JSON responses)
+- Tools:
+  - `geocode` – place name to coordinates (OpenStreetMap Nominatim)
+  - `directions` – transit routes between two points (Bus Nearby API), compacted, times in Israel local time
+
+Port of [Shmuelmb/busnearby-mcp](https://github.com/Shmuelmb/busnearby-mcp) with the patches from
+[castroi/transit-mcp](https://github.com/castroi/transit-mcp). No runtime dependencies.
+
+## Deploy
+
+Connected to Cloudflare Workers Builds: every push to `main` runs `npx wrangler deploy`.
+
+## Test
+
+```
+node --test
+```
+
+Tests mock the upstream APIs; they check the MCP protocol handling and tool output.

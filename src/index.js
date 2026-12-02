@@ -1,0 +1,411 @@
+// transit-mcp on Cloudflare Workers.
+//
+// Remote MCP server (Streamable HTTP, stateless, JSON responses) exposing two
+// tools for Israeli public transit:
+//   geocode    - place name -> coordinates (OpenStreetMap Nominatim)
+//   directions - transit routes between two points (Bus Nearby API)
+//
+// Port of github.com/Shmuelmb/busnearby-mcp with the patches from
+// github.com/castroi/transit-mcp (Nominatim geocoder, compact directions).
+// No dependencies: the MCP JSON-RPC layer is implemented here directly to
+// keep CPU time per request well inside the Workers free plan (10 ms).
+
+const SERVER_INFO = { name: "BusNearby", version: "1.0.0" };
+const SUPPORTED_PROTOCOL_VERSIONS = [
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+];
+const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
+
+const MCP_PATH = "/mcp";
+const BUSNEARBY_URL = "https://api.busnearby.co.il";
+const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+// Nominatim's usage policy requires an identifying User-Agent.
+const USER_AGENT =
+  "transit-mcp/1.0 (busnearby-mcp geocoder; +https://github.com/castroi/transit-mcp-worker)";
+const TZ = "Asia/Jerusalem";
+const PLACE_RE = /^.+::-?\d+\.?\d*,-?\d+\.?\d*$/;
+const OPTIMIZE_MODES = ["QUICK", "SAFE", "FLAT", "GREENWAYS", "TRIANGLE"];
+
+// ---------------------------------------------------------------- tools ----
+
+function toolDefinitions() {
+  const today = new Date().toISOString().split("T")[0];
+  const place = (what) => ({
+    type: "string",
+    pattern: PLACE_RE.source,
+    description: `${what} in format 'formatted_address::lat,lng' (e.g., 'תל אביב::31.7776,35.2357')`,
+  });
+  return [
+    {
+      name: "geocode",
+      description:
+        "Convert a location query to geographical coordinates using Bus Nearby API",
+      inputSchema: {
+        type: "object",
+        properties: {
+          locale: {
+            type: "string",
+            enum: ["he", "en"],
+            description: "Locale for the search (he for Hebrew, en for English)",
+          },
+          query: {
+            type: "string",
+            description: "Location query to geocode (e.g., 'תל אביב' or 'Tel Aviv')",
+          },
+        },
+        required: ["locale", "query"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "directions",
+      description: "Get transit directions between two locations using Bus Nearby API",
+      inputSchema: {
+        type: "object",
+        properties: {
+          fromPlace: place("Starting location"),
+          toPlace: place("Destination location"),
+          locale: {
+            type: "string",
+            enum: ["he", "en"],
+            default: "he",
+            description: "Locale for the response (he for Hebrew, en for English)",
+          },
+          arriveBy: {
+            type: "boolean",
+            default: false,
+            description: "Whether to optimize for arrival time (false for departure time)",
+          },
+          wheelchair: {
+            type: "boolean",
+            default: false,
+            description: "Whether route should be wheelchair accessible",
+          },
+          mode: {
+            type: "string",
+            default: "WALK,TRANSIT",
+            description: "Transportation modes (e.g., 'WALK,TRANSIT')",
+          },
+          showIntermediateStops: {
+            type: "boolean",
+            default: true,
+            description: "Whether to show intermediate stops",
+          },
+          numItineraries: {
+            type: "number",
+            default: 3,
+            description: "Number of alternative routes to return",
+          },
+          maxWalkDistance: {
+            type: "string",
+            default: "1207",
+            description: "Maximum walking distance in meters",
+          },
+          optimize: {
+            type: "string",
+            enum: OPTIMIZE_MODES,
+            default: "QUICK",
+            description: "Route optimization preference",
+          },
+          ignoreRealtimeUpdates: {
+            type: "boolean",
+            default: false,
+            description: "Whether to ignore real-time updates",
+          },
+          date: {
+            type: "string",
+            description: `Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08) dont use past dates only future dates from today ${today}`,
+          },
+          time: {
+            type: "string",
+            description: "Time for the trip (optional) in this format HH:MM (e.g., 10:00)",
+          },
+        },
+        required: ["fromPlace", "toPlace"],
+        additionalProperties: false,
+      },
+    },
+  ];
+}
+
+class ToolInputError extends Error {}
+
+function requireString(args, key, { pattern, oneOf, optional } = {}) {
+  const v = args[key];
+  if (v === undefined && optional) return undefined;
+  if (typeof v !== "string" || v === "") {
+    throw new ToolInputError(`'${key}' must be a non-empty string`);
+  }
+  if (pattern && !pattern.test(v)) {
+    throw new ToolInputError(
+      `'${key}' must be in format 'formatted_address::lat,lng' (e.g., 'תל אביב::31.7776,35.2357')`
+    );
+  }
+  if (oneOf && !oneOf.includes(v)) {
+    throw new ToolInputError(`'${key}' must be one of: ${oneOf.join(", ")}`);
+  }
+  return v;
+}
+
+function optional(args, key, type, fallback) {
+  const v = args[key];
+  if (v === undefined) return fallback;
+  if (typeof v !== type) throw new ToolInputError(`'${key}' must be a ${type}`);
+  return v;
+}
+
+async function geocode(args) {
+  const locale = requireString(args, "locale", { oneOf: ["he", "en"] });
+  const query = requireString(args, "query");
+
+  const url = new URL(NOMINATIM_URL);
+  url.searchParams.append("q", query);
+  url.searchParams.append("format", "jsonv2");
+  url.searchParams.append("limit", "5");
+  url.searchParams.append("countrycodes", "il");
+  url.searchParams.append("addressdetails", "0");
+
+  const res = await fetch(url.toString(), {
+    headers: {
+      "User-Agent": USER_AGENT,
+      "Accept-Language": locale,
+      Accept: "application/json",
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    throw new Error(`Geocode API error: ${res.status} ${res.statusText}`);
+  }
+  const data = await res.json();
+  return data.map((r) => ({
+    description: r.display_name,
+    lat: parseFloat(r.lat),
+    lng: parseFloat(r.lon),
+    place_id: r.place_id !== undefined ? String(r.place_id) : undefined,
+  }));
+}
+
+const timeFmt = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TZ,
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+const dateTimeFmt = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+const hm = (ms) => (typeof ms === "number" ? timeFmt.format(new Date(ms)) : undefined);
+const localDateTime = (ms) =>
+  typeof ms === "number" ? `${dateTimeFmt.format(new Date(ms))} (${TZ})` : undefined;
+const mins = (s) => (typeof s === "number" ? Math.round(s / 60) : undefined);
+
+async function directions(args) {
+  const p = {
+    fromPlace: requireString(args, "fromPlace", { pattern: PLACE_RE }),
+    toPlace: requireString(args, "toPlace", { pattern: PLACE_RE }),
+    arriveBy: optional(args, "arriveBy", "boolean", false),
+    locale: args.locale === undefined ? "he" : requireString(args, "locale", { oneOf: ["he", "en"] }),
+    wheelchair: optional(args, "wheelchair", "boolean", false),
+    mode: optional(args, "mode", "string", "WALK,TRANSIT"),
+    showIntermediateStops: optional(args, "showIntermediateStops", "boolean", true),
+    numItineraries: optional(args, "numItineraries", "number", 3),
+    maxWalkDistance: optional(args, "maxWalkDistance", "string", "1207"),
+    optimize:
+      args.optimize === undefined ? "QUICK" : requireString(args, "optimize", { oneOf: OPTIMIZE_MODES }),
+    ignoreRealtimeUpdates: optional(args, "ignoreRealtimeUpdates", "boolean", false),
+    date: requireString(args, "date", { optional: true }),
+    time: requireString(args, "time", { optional: true }),
+  };
+  if ((p.date === undefined) !== (p.time === undefined)) {
+    throw new ToolInputError("If date is provided, time must also be provided, and vice versa");
+  }
+
+  const url = new URL("/directions", BUSNEARBY_URL);
+  for (const key of [
+    "fromPlace",
+    "toPlace",
+    "arriveBy",
+    "locale",
+    "wheelchair",
+    "mode",
+    "showIntermediateStops",
+    "numItineraries",
+    "maxWalkDistance",
+    "optimize",
+    "ignoreRealtimeUpdates",
+  ]) {
+    url.searchParams.append(key, String(p[key]));
+  }
+  if (p.date) url.searchParams.append("date", p.date);
+  if (p.time) url.searchParams.append("time", p.time);
+
+  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) {
+    throw new Error(`Directions API error: ${res.status} ${res.statusText}`);
+  }
+  const data = await res.json();
+  const itineraries = data?.plan?.itineraries ?? [];
+
+  const compact = itineraries
+    .slice()
+    .sort((a, b) => (a.endTime ?? 0) - (b.endTime ?? 0))
+    .map((it) => ({
+      depart: hm(it.startTime),
+      arrive: hm(it.endTime),
+      departLocal: localDateTime(it.startTime),
+      arriveLocal: localDateTime(it.endTime),
+      durationMin: mins(it.duration),
+      transfers: it.transfers,
+      walkMeters: Math.round(it.walkDistance ?? 0),
+      legs: (it.legs ?? []).map((leg) => {
+        const base = {
+          mode: leg.mode,
+          depart: hm(leg.startTime),
+          arrive: hm(leg.endTime),
+          durationMin: mins(leg.duration),
+          from: leg.from?.name,
+          to: leg.to?.name,
+        };
+        if (leg.mode !== "WALK") {
+          base.line = leg.routeShortName || leg.routeLongName || undefined;
+          base.agency = leg.agencyName || undefined;
+          base.headsign = leg.headsign || undefined;
+        }
+        return base;
+      }),
+    }));
+
+  return {
+    timezone: TZ,
+    note: "Times are Israel local time.",
+    from: p.fromPlace,
+    to: p.toPlace,
+    count: compact.length,
+    itineraries: compact,
+  };
+}
+
+const TOOLS = { geocode, directions };
+
+async function callTool(params) {
+  const name = params?.name;
+  const handler = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
+  if (!handler) {
+    throw new RpcError(-32602, `Unknown tool: ${name}`);
+  }
+  const args = params.arguments ?? {};
+  if (typeof args !== "object" || Array.isArray(args)) {
+    throw new RpcError(-32602, "Tool arguments must be an object");
+  }
+  try {
+    const result = await handler(args);
+    return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Unknown error occurred";
+    return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
+  }
+}
+
+// ------------------------------------------------------- MCP / JSON-RPC ----
+
+class RpcError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function handleRpc(msg) {
+  if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    // Responses from the client (no method) need no reply.
+    if (msg && typeof msg === "object" && msg.method === undefined && "id" in msg) return null;
+    return rpcError(msg?.id ?? null, -32600, "Invalid Request");
+  }
+  const isNotification = !("id" in msg);
+  if (isNotification) return null;
+
+  try {
+    let result;
+    switch (msg.method) {
+      case "initialize": {
+        const requested = msg.params?.protocolVersion;
+        result = {
+          protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested)
+            ? requested
+            : DEFAULT_PROTOCOL_VERSION,
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: SERVER_INFO,
+        };
+        break;
+      }
+      case "ping":
+        result = {};
+        break;
+      case "tools/list":
+        result = { tools: toolDefinitions() };
+        break;
+      case "tools/call":
+        result = await callTool(msg.params);
+        break;
+      default:
+        throw new RpcError(-32601, `Method not found: ${msg.method}`);
+    }
+    return { jsonrpc: "2.0", id: msg.id, result };
+  } catch (e) {
+    if (e instanceof RpcError) return rpcError(msg.id, e.code, e.message);
+    return rpcError(msg.id, -32603, "Internal error");
+  }
+}
+
+function rpcError(id, code, message) {
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+async function handleMcp(request) {
+  if (request.method !== "POST") {
+    // Stateless server: no server-initiated SSE stream and no sessions.
+    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json(rpcError(null, -32700, "Parse error"), 400);
+  }
+
+  if (Array.isArray(body)) {
+    if (body.length === 0) return json(rpcError(null, -32600, "Invalid Request"), 400);
+    const replies = (await Promise.all(body.map(handleRpc))).filter(Boolean);
+    return replies.length ? json(replies) : new Response(null, { status: 202 });
+  }
+  const reply = await handleRpc(body);
+  return reply ? json(reply) : new Response(null, { status: 202 });
+}
+
+export default {
+  async fetch(request) {
+    const { pathname } = new URL(request.url);
+    if (pathname === MCP_PATH) return handleMcp(request);
+    if (pathname === "/" || pathname === "/health") {
+      return new Response(`transit-mcp is running. MCP endpoint: ${MCP_PATH}\n`, {
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  },
+};
