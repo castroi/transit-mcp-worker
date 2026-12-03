@@ -397,10 +397,43 @@ async function handleMcp(request) {
   return reply ? json(reply) : new Response(null, { status: 202 });
 }
 
+// Browser apps allowed to call /mcp. Requests without an Origin header
+// (server-side clients such as Claude's connectors) are always allowed.
+const ALLOWED_ORIGINS = ["https://kid-llm.vercel.app"];
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Content-Type, Accept, Authorization, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID",
+  "Access-Control-Expose-Headers": "Mcp-Protocol-Version, Mcp-Session-Id",
+  "Access-Control-Max-Age": "86400",
+};
+
+function withCors(response, origin) {
+  const res = new Response(response.body, response);
+  res.headers.append("Vary", "Origin");
+  if (origin) {
+    res.headers.set("Access-Control-Allow-Origin", origin);
+    for (const [k, v] of Object.entries(CORS_HEADERS)) res.headers.set(k, v);
+  }
+  return res;
+}
+
+async function handleMcpWithCors(request) {
+  const origin = request.headers.get("Origin");
+  if (origin !== null && !ALLOWED_ORIGINS.includes(origin)) {
+    return withCors(new Response("Forbidden origin", { status: 403 }), null);
+  }
+  if (request.method === "OPTIONS") {
+    return withCors(new Response(null, { status: 204 }), origin);
+  }
+  return withCors(await handleMcp(request), origin);
+}
+
 export default {
   async fetch(request) {
     const { pathname } = new URL(request.url);
-    if (pathname === MCP_PATH) return handleMcp(request);
+    if (pathname === MCP_PATH) return handleMcpWithCors(request);
     if (pathname === "/" || pathname === "/health") {
       return new Response(`transit-mcp is running. MCP endpoint: ${MCP_PATH}\n`, {
         headers: { "Content-Type": "text/plain; charset=utf-8" },

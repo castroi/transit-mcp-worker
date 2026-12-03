@@ -119,6 +119,49 @@ test("protocol errors", async () => {
   assert.equal((await worker.fetch(new Request("https://x/other"))).status, 404);
 });
 
+test("CORS: allowed origin gets preflight and headers", async () => {
+  const app = "https://kid-llm.vercel.app";
+  const pre = await worker.fetch(
+    new Request("https://x/mcp", {
+      method: "OPTIONS",
+      headers: {
+        Origin: app,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type,mcp-protocol-version",
+      },
+    })
+  );
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("Access-Control-Allow-Origin"), app);
+  assert.match(pre.headers.get("Access-Control-Allow-Headers"), /Mcp-Protocol-Version/);
+
+  const res = await worker.fetch(
+    new Request("https://x/mcp", {
+      method: "POST",
+      headers: { Origin: app, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    })
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Access-Control-Allow-Origin"), app);
+  assert.deepEqual(await res.json(), { jsonrpc: "2.0", id: 1, result: {} });
+});
+
+test("CORS: other origins are refused, no-Origin clients still work", async () => {
+  const evil = await worker.fetch(
+    new Request("https://x/mcp", {
+      method: "POST",
+      headers: { Origin: "https://evil.example", "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    })
+  );
+  assert.equal(evil.status, 403);
+  assert.equal(evil.headers.get("Access-Control-Allow-Origin"), null);
+
+  const server = await rpc("ping");
+  assert.deepEqual(server, { jsonrpc: "2.0", id: 1, result: {} });
+});
+
 test("batch request", async () => {
   const res = await post([
     { jsonrpc: "2.0", method: "notifications/initialized" },
