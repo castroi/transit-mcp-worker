@@ -279,6 +279,10 @@ async function directions(args) {
           base.line = leg.routeShortName || leg.routeLongName || undefined;
           base.agency = leg.agencyName || undefined;
           base.headsign = leg.headsign || undefined;
+          base.fromPlatform = leg.from?.platformCode || undefined;
+          base.toPlatform = leg.to?.platformCode || undefined;
+          base.fromStopCode = leg.from?.stopCode || undefined;
+          base.toStopCode = leg.to?.stopCode || undefined;
         }
         return base;
       }),

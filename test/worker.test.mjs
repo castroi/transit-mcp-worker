@@ -20,7 +20,8 @@ beforeEach(() => {
           itineraries: [
             { startTime: t, endTime: t + 90 * 60e3, duration: 5400, transfers: 1, walkDistance: 300.4,
               legs: [{ mode: "BUS", startTime: t, endTime: t + 90 * 60e3, duration: 5400,
-                from: { name: "A" }, to: { name: "B" }, routeShortName: "480", agencyName: "Egged", headsign: "Jerusalem",
+                from: { name: "A", stopCode: "17046", platformCode: "2" }, to: { name: "B", stopCode: "1687" },
+                routeShortName: "480", agencyName: "Egged", headsign: "Jerusalem",
                 legGeometry: { points: "x".repeat(1000) } }] },
             { startTime: t, endTime: t + 60 * 60e3, duration: 3600, transfers: 0, walkDistance: 100,
               legs: [{ mode: "WALK", startTime: t, endTime: t + 60 * 60e3, duration: 3600, from: { name: "A" }, to: { name: "B" } }] },
@@ -82,6 +83,12 @@ test("directions builds upstream query and returns compact, sorted output", asyn
   assert.equal(out.itineraries[0].arrive, "11:00"); // earliest arrival first
   assert.equal(out.itineraries[1].arrive, "11:30");
   assert.equal(out.itineraries[1].legs[0].line, "480");
+  // Platform and stop number for transit legs; missing values are left out.
+  assert.equal(out.itineraries[1].legs[0].fromPlatform, "2");
+  assert.equal(out.itineraries[1].legs[0].fromStopCode, "17046");
+  assert.equal(out.itineraries[1].legs[0].toStopCode, "1687");
+  assert.ok(!("toPlatform" in JSON.parse(JSON.stringify(out.itineraries[1].legs[0]))));
+  assert.equal(out.itineraries[0].legs[0].fromPlatform, undefined); // WALK leg
   assert.equal(out.itineraries[1].departLocal, "2026-12-02 10:00 (Asia/Jerusalem)");
   assert.ok(!toolText(r).includes("legGeometry"));
   const u = new URL(calls[0].url);

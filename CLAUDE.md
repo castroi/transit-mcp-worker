@@ -35,6 +35,9 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
 
 - Bus Nearby returns 403 to GitHub Actions IPs but accepts Cloudflare (tested from AMS and LAX).
   Before moving hosts, test reachability with a throwaway probe Worker.
+- Bus Nearby leg `from`/`to` objects carry `platformCode` (trains and some bus stops, often absent)
+  and `stopCode` (the stop number on signs). The Worker returns them as `fromPlatform`/`toPlatform`
+  and `fromStopCode`/`toStopCode` on transit legs.
 - Measured CPU: 2-5 ms per call. Watch Metrics → CPU time; limit is 10 ms.
 - A `TypeError`/"Load failed" in Safari can be a VPN or DNS problem on the phone, not CORS: first
   open the root URL in Safari on the same device.
