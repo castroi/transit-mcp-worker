@@ -1,11 +1,15 @@
 // Local tests with mocked upstream APIs. Run: node --test
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/index.js";
+import worker, { _test } from "../src/index.js";
+
+_test.setNominatimSpacing(0);
 
 let calls;
 beforeEach(() => {
   calls = [];
+  _test.geoMemory.clear();
+  delete globalThis.caches;
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
     if (String(url).startsWith("https://nominatim.openstreetmap.org/")) {
@@ -66,9 +70,11 @@ test("tools/list returns both tools", async () => {
 test("geocode calls Nominatim with User-Agent and maps result", async () => {
   const r = await rpc("tools/call", { name: "geocode", arguments: { locale: "he", query: "חורב 2 חיפה" } });
   assert.equal(r.result.isError, undefined);
-  assert.deepEqual(JSON.parse(toolText(r)), [
-    { description: "Horev 2, Haifa", lat: 32.813, lng: 34.99, place_id: "42" },
+  const out = JSON.parse(toolText(r));
+  assert.deepEqual(out.results, [
+    { description: "Horev 2, Haifa", kind: "place", lat: 32.813, lng: 34.99, place_id: "42" },
   ]);
+  assert.match(out.attribution, /OpenStreetMap contributors/);
   assert.match(calls[0].init.headers["User-Agent"], /^transit-mcp\//);
   assert.match(calls[0].url, /countrycodes=il/);
 });
@@ -175,4 +181,102 @@ test("batch request", async () => {
     { jsonrpc: "2.0", id: 7, method: "ping" },
   ]);
   assert.deepEqual(await res.json(), [{ jsonrpc: "2.0", id: 7, result: {} }]);
+});
+
+// ---------------------------------------------------------------- geocode cache, limits, ranking ----
+
+const nominatimReturns = (rows) => {
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return Response.json(rows);
+  };
+};
+const geocode = async (query, extra = {}) => {
+  const r = await rpc("tools/call", { name: "geocode", arguments: { locale: "he", query, ...extra } });
+  return { r, isError: r.result.isError === true, text: toolText(r) };
+};
+
+test("geocode ranks train and bus stations first", async () => {
+  nominatimReturns([
+    { place_id: 1, lat: "32.80", lon: "35.00", display_name: "רחוב השמונה, חיפה", category: "highway", type: "residential" },
+    { place_id: 2, lat: "32.81", lon: "35.01", display_name: "תחנת אוטובוס השמונה", category: "highway", type: "bus_stop" },
+    { place_id: 3, lat: "32.82", lon: "35.02", display_name: "חיפה מרכז השמונה", category: "railway", type: "station" },
+    { place_id: 4, lat: "32.83", lon: "35.03", display_name: "מסוף השמונה", category: "amenity", type: "bus_station" },
+  ]);
+  const { text } = await geocode("השמונה");
+  const res = JSON.parse(text).results;
+  assert.deepEqual(res.map((x) => x.place_id), ["3", "4", "2", "1"]);
+  assert.deepEqual(res.map((x) => x.kind), ["train_station", "station", "bus_stop", "place"]);
+  assert.match(calls[0].url, /limit=10/);
+});
+
+test("geocode caches name queries but not address-like ones", async () => {
+  await geocode("השמונה");
+  await geocode("  השמונה ");
+  assert.equal(calls.length, 1, "second identical query served from cache");
+  await geocode("חורב 2 חיפה");
+  await geocode("חורב 2 חיפה");
+  assert.equal(calls.length, 3, "queries with numbers are never cached");
+});
+
+test("geocode does not cache errors and caches empty results", async () => {
+  globalThis.fetch = async (url) => (calls.push({ url: String(url) }), new Response("<html>", { status: 429, statusText: "Too Many" }));
+  assert.equal((await geocode("עפולה")).isError, true);
+  assert.equal((await geocode("עפולה")).isError, true);
+  assert.equal(calls.length, 2, "errors are not cached");
+  nominatimReturns([]);
+  await geocode("xyzzy");
+  await geocode("xyzzy");
+  assert.equal(calls.length, 3, "empty result cached");
+});
+
+test("geocode uses a hashed key in the shared cache", async () => {
+  const store = new Map();
+  globalThis.caches = {
+    open: async () => ({
+      match: async (req) => store.get(req.url)?.clone(),
+      put: async (req, res) => void store.set(req.url, res),
+    }),
+  };
+  await geocode("השמונה#evil?x=a");
+  const [key] = store.keys();
+  assert.match(key, /^https:\/\/geocode-cache\.internal\/[0-9a-f]{64}$/);
+  _test.geoMemory.clear(); // new isolate: served from the shared cache
+  calls = [];
+  await geocode("השמונה#evil?x=a");
+  assert.equal(calls.length, 0);
+});
+
+test("geocode limits and off switch", async () => {
+  assert.equal((await geocode("א".repeat(201))).isError, true);
+  assert.equal((await geocode("   ")).isError, true);
+  const res = await worker.fetch(
+    new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "geocode", arguments: { locale: "he", query: "חיפה" } } }) }),
+    { GEOCODE_DISABLED: "true" }
+  );
+  const body = await res.json();
+  assert.equal(body.result.isError, true);
+  assert.match(body.result.content[0].text, /turned off/);
+  assert.equal(calls.length, 0);
+});
+
+test("batch limits", async () => {
+  const many = Array.from({ length: 11 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "ping" }));
+  assert.equal((await post(many)).status, 400);
+  const geo = (id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "geocode", arguments: { locale: "he", query: "חיפה" } } });
+  assert.equal((await post([geo(1), geo(2), geo(3)])).status, 400);
+  assert.equal((await post([geo(1), geo(2)])).status, 200);
+});
+
+test("Nominatim calls are spaced out", async () => {
+  _test.setNominatimSpacing(150);
+  try {
+    const start = Date.now();
+    await Promise.all([geocode("רחוב 1"), geocode("רחוב 2"), geocode("רחוב 3")]);
+    assert.equal(calls.length, 3);
+    assert.ok(Date.now() - start >= 300, "three calls need at least two gaps");
+  } finally {
+    _test.setNominatimSpacing(0);
+  }
 });

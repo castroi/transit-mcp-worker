@@ -20,6 +20,8 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 
 const MCP_PATH = "/mcp";
+const MAX_BATCH = 10;
+const MAX_GEOCODE_PER_BATCH = 2;
 const BUSNEARBY_URL = "https://api.busnearby.co.il";
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 // Nominatim's usage policy requires an identifying User-Agent.
@@ -42,7 +44,8 @@ function toolDefinitions() {
     {
       name: "geocode",
       description:
-        "Convert a location query to geographical coordinates using Bus Nearby API",
+        "Convert a place name or address in Israel to coordinates (OpenStreetMap). Train and bus stations " +
+        "are listed first, marked by 'kind'. Use a result's description and lat,lng for directions.",
       inputSchema: {
         type: "object",
         properties: {
@@ -53,7 +56,8 @@ function toolDefinitions() {
           },
           query: {
             type: "string",
-            description: "Location query to geocode (e.g., 'תל אביב' or 'Tel Aviv')",
+            maxLength: 200,
+            description: "Place, station or address to geocode (e.g., 'תל אביב', 'השמונה', 'Tel Aviv')",
           },
         },
         required: ["locale", "query"],
@@ -157,35 +161,178 @@ function optional(args, key, type, fallback) {
   return v;
 }
 
-async function geocode(args) {
-  const locale = requireString(args, "locale", { oneOf: ["he", "en"] });
-  const query = requireString(args, "query");
+// ---- geocode: Nominatim with cache, limits and station ranking ----
+// Nominatim usage policy: https://operations.osmfoundation.org/policies/nominatim/
+// (identifying User-Agent, max 1 request/second, cache results, attribution, off switch).
 
+const OSM_ATTRIBUTION = "Data © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright";
+const MAX_QUERY_CHARS = 200;
+const GEOCODE_TTL = 86400; // 1 day
+const GEOCODE_EMPTY_TTL = 3600; // "no results": 1 hour
+const GEOCODE_CACHE_NAME = "geocode-v1";
+const GEOCODE_KEY_VERSION = "geo1"; // bump when the Nominatim request changes
+let nominatimSpacingMs = 1100;
+const MEMORY_MAX = 500;
+
+// Transit places first: lower rank = earlier.
+function transitRank(r) {
+  const c = r?.category;
+  const t = r?.type;
+  if (c === "railway" && (t === "station" || t === "halt")) return 0;
+  if (c === "public_transport" && t === "station") return 1;
+  if (c === "amenity" && t === "bus_station") return 1;
+  if ((c === "highway" && t === "bus_stop") || (c === "public_transport" && (t === "platform" || t === "stop_position"))) {
+    return 2;
+  }
+  return 3;
+}
+
+const KIND = ["train_station", "station", "bus_stop", "place"];
+
+const geoMemory = new Map(); // key -> { value, expires }
+
+function memoryGet(key) {
+  const hit = geoMemory.get(key);
+  if (!hit) return undefined;
+  if (hit.expires <= Date.now()) {
+    geoMemory.delete(key);
+    return undefined;
+  }
+  return hit.value;
+}
+
+function memorySet(key, value, ttl) {
+  geoMemory.delete(key);
+  geoMemory.set(key, { value, expires: Date.now() + ttl * 1000 });
+  while (geoMemory.size > MEMORY_MAX) geoMemory.delete(geoMemory.keys().next().value);
+}
+
+function normalizeQuery(q) {
+  return q.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+async function cacheKeyFor(locale, norm) {
+  const data = new TextEncoder().encode(`${GEOCODE_KEY_VERSION}|${locale}|${norm.toLowerCase()}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Queries with digits look like street addresses (house numbers): never cached,
+// so the cache cannot reveal that someone looked up a specific address.
+const isAddressLike = (norm) => /\d/.test(norm);
+
+// One Nominatim request at a time per isolate, spaced about 1 second apart.
+let nominatimChain = Promise.resolve();
+let lastNominatimAt = 0;
+function throttled(fn) {
+  const run = nominatimChain.then(async () => {
+    const wait = lastNominatimAt + nominatimSpacingMs - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastNominatimAt = Date.now();
+    return fn();
+  });
+  nominatimChain = run.catch(() => {});
+  return run;
+}
+
+async function sharedCache() {
+  try {
+    return typeof caches !== "undefined" ? await caches.open(GEOCODE_CACHE_NAME) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchNominatim(norm, locale) {
   const url = new URL(NOMINATIM_URL);
-  url.searchParams.append("q", query);
+  url.searchParams.append("q", norm);
   url.searchParams.append("format", "jsonv2");
-  url.searchParams.append("limit", "5");
+  url.searchParams.append("limit", "10");
   url.searchParams.append("countrycodes", "il");
   url.searchParams.append("addressdetails", "0");
 
-  const res = await fetch(url.toString(), {
-    headers: {
-      "User-Agent": USER_AGENT,
-      "Accept-Language": locale,
-      Accept: "application/json",
-    },
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) {
-    throw new Error(`Geocode API error: ${res.status} ${res.statusText}`);
+  const res = await throttled(() =>
+    fetch(url.toString(), {
+      headers: { "User-Agent": USER_AGENT, "Accept-Language": locale, Accept: "application/json" },
+      signal: AbortSignal.timeout(15000),
+    })
+  );
+  if (!res.ok) throw new Error(`Geocode API error: ${res.status} ${res.statusText}`);
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error("Geocode API did not return JSON.");
   }
-  const data = await res.json();
-  return data.map((r) => ({
-    description: r.display_name,
-    lat: parseFloat(r.lat),
-    lng: parseFloat(r.lon),
-    place_id: r.place_id !== undefined ? String(r.place_id) : undefined,
-  }));
+  if (!Array.isArray(data)) throw new Error("Geocode API returned an unexpected format.");
+
+  return data
+    .map((r, i) => ({ r, i, rank: transitRank(r) }))
+    .filter(({ r }) => {
+      const lat = parseFloat(r?.lat);
+      const lng = parseFloat(r?.lon);
+      return Number.isFinite(lat) && Number.isFinite(lng) && typeof r?.display_name === "string";
+    })
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .slice(0, 5)
+    .map(({ r, rank }) => ({
+      description: r.display_name.slice(0, 300),
+      kind: KIND[rank],
+      lat: parseFloat(r.lat),
+      lng: parseFloat(r.lon),
+      place_id: r.place_id !== undefined ? String(r.place_id) : undefined,
+    }));
+}
+
+async function geocode(args, env, ctx) {
+  if (env?.GEOCODE_DISABLED && env.GEOCODE_DISABLED !== "false" && env.GEOCODE_DISABLED !== "0") {
+    throw new Error("Geocoding is turned off on this server. Give coordinates instead.");
+  }
+  const locale = requireString(args, "locale", { oneOf: ["he", "en"] });
+  const query = requireString(args, "query");
+  const norm = normalizeQuery(query);
+  if (norm === "") throw new ToolInputError("'query' must be a non-empty string");
+  if (norm.length > MAX_QUERY_CHARS) {
+    throw new ToolInputError(`'query' must be at most ${MAX_QUERY_CHARS} characters`);
+  }
+
+  const wrap = (results) => ({ query: norm, results, attribution: OSM_ATTRIBUTION });
+  const cacheable = !isAddressLike(norm);
+  const key = await cacheKeyFor(locale, norm);
+  const keyReq = new Request(`https://geocode-cache.internal/${key}`);
+
+  if (cacheable) {
+    const mem = memoryGet(key);
+    if (mem) return wrap(mem);
+    const cache = await sharedCache();
+    const hit = cache && (await cache.match(keyReq).catch(() => undefined));
+    if (hit) {
+      try {
+        const results = await hit.json();
+        if (Array.isArray(results)) {
+          memorySet(key, results, GEOCODE_EMPTY_TTL);
+          return wrap(results);
+        }
+      } catch {
+        // Unreadable cache entry: fetch again.
+      }
+    }
+  }
+
+  const results = await fetchNominatim(norm, locale);
+
+  if (cacheable) {
+    const ttl = results.length ? GEOCODE_TTL : GEOCODE_EMPTY_TTL;
+    memorySet(key, results, ttl);
+    const cache = await sharedCache();
+    if (cache) {
+      const put = cache
+        .put(keyReq, new Response(JSON.stringify(results), { headers: { "Cache-Control": `max-age=${ttl}` } }))
+        .catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(put);
+    }
+  }
+  return wrap(results);
 }
 
 const timeFmt = new Intl.DateTimeFormat("en-GB", {
@@ -300,7 +447,7 @@ async function directions(args) {
 
 const TOOLS = { geocode, directions };
 
-async function callTool(params) {
+async function callTool(params, env, ctx) {
   const name = params?.name;
   const handler = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
   if (!handler) {
@@ -311,7 +458,7 @@ async function callTool(params) {
     throw new RpcError(-32602, "Tool arguments must be an object");
   }
   try {
-    const result = await handler(args);
+    const result = await handler(args, env, ctx);
     return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
   } catch (e) {
     const message = e instanceof Error ? e.message : "Unknown error occurred";
@@ -328,7 +475,7 @@ class RpcError extends Error {
   }
 }
 
-async function handleRpc(msg) {
+async function handleRpc(msg, env, ctx) {
   if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     // Responses from the client (no method) need no reply.
     if (msg && typeof msg === "object" && msg.method === undefined && "id" in msg) return null;
@@ -358,7 +505,7 @@ async function handleRpc(msg) {
         result = { tools: toolDefinitions() };
         break;
       case "tools/call":
-        result = await callTool(msg.params);
+        result = await callTool(msg.params, env, ctx);
         break;
       default:
         throw new RpcError(-32601, `Method not found: ${msg.method}`);
@@ -380,7 +527,7 @@ const json = (body, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-async function handleMcp(request) {
+async function handleMcp(request, env, ctx) {
   if (request.method !== "POST") {
     // Stateless server: no server-initiated SSE stream and no sessions.
     return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
@@ -394,10 +541,15 @@ async function handleMcp(request) {
 
   if (Array.isArray(body)) {
     if (body.length === 0) return json(rpcError(null, -32600, "Invalid Request"), 400);
-    const replies = (await Promise.all(body.map(handleRpc))).filter(Boolean);
+    if (body.length > MAX_BATCH) return json(rpcError(null, -32600, `Batch too large (max ${MAX_BATCH})`), 400);
+    const geocodeCalls = body.filter((m) => m?.method === "tools/call" && m?.params?.name === "geocode").length;
+    if (geocodeCalls > MAX_GEOCODE_PER_BATCH) {
+      return json(rpcError(null, -32600, `At most ${MAX_GEOCODE_PER_BATCH} geocode calls per batch`), 400);
+    }
+    const replies = (await Promise.all(body.map((m) => handleRpc(m, env, ctx)))).filter(Boolean);
     return replies.length ? json(replies) : new Response(null, { status: 202 });
   }
-  const reply = await handleRpc(body);
+  const reply = await handleRpc(body, env, ctx);
   return reply ? json(reply) : new Response(null, { status: 202 });
 }
 
@@ -423,7 +575,7 @@ function withCors(response, origin) {
   return res;
 }
 
-async function handleMcpWithCors(request) {
+async function handleMcpWithCors(request, env, ctx) {
   const origin = request.headers.get("Origin");
   if (origin !== null && !ALLOWED_ORIGINS.includes(origin)) {
     return withCors(new Response("Forbidden origin", { status: 403 }), null);
@@ -431,18 +583,26 @@ async function handleMcpWithCors(request) {
   if (request.method === "OPTIONS") {
     return withCors(new Response(null, { status: 204 }), origin);
   }
-  return withCors(await handleMcp(request), origin);
+  return withCors(await handleMcp(request, env, ctx), origin);
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
-    if (pathname === MCP_PATH) return handleMcpWithCors(request);
+    if (pathname === MCP_PATH) return handleMcpWithCors(request, env, ctx);
     if (pathname === "/" || pathname === "/health") {
       return new Response(`transit-mcp is running. MCP endpoint: ${MCP_PATH}\n`, {
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
     }
     return new Response("Not found", { status: 404 });
+  },
+};
+
+// Exposed for tests.
+export const _test = {
+  geoMemory,
+  setNominatimSpacing(ms) {
+    nominatimSpacingMs = ms;
   },
 };

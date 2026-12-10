@@ -28,7 +28,17 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
 - CORS: only origins in `ALLOWED_ORIGINS` (currently `https://kid-llm.vercel.app`). Other browser
   origins get 403. Requests without an `Origin` header (server-side clients such as Claude
   connectors) always pass. Add new app domains to `ALLOWED_ORIGINS`.
-- No authentication (public transit data). Nominatim requires the identifying `User-Agent`.
+- No authentication (public transit data). Anyone may call it, so protect upstream identities:
+  max 10 messages per batch, max 2 `geocode` calls per batch.
+- `geocode` follows the Nominatim policy (https://operations.osmfoundation.org/policies/nominatim/):
+  identifying `User-Agent`; calls spaced about 1 s apart per isolate; OSM attribution in every
+  result; off switch via the `GEOCODE_DISABLED` variable (dashboard, no deploy); queries max 200 chars.
+- `geocode` cache: memory (max 500 entries) plus Cache API `geocode-v1` (works on the custom domain
+  only, not workers.dev; per data center). Key = SHA-256 of version|locale|normalized query, never the
+  raw text. TTL 1 day, empty results 1 hour, errors never. Queries containing digits (street
+  addresses) are never cached, so the cache cannot reveal that an address was searched.
+- `geocode` ranks train stations, then bus stations/terminals, then bus stops, then other places
+  (`kind` field), from Nominatim's top 10.
 - Tests: `node --test` (upstream APIs mocked). Add tests with every change.
 
 ## Known facts and lessons
