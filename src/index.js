@@ -10,6 +10,8 @@
 // No dependencies: the MCP JSON-RPC layer is implemented here directly to
 // keep CPU time per request well inside the Workers free plan (10 ms).
 
+import { RAIL_STATIONS } from "./stations.js";
+
 const SERVER_INFO = { name: "BusNearby", version: "1.0.0" };
 const SUPPORTED_PROTOCOL_VERSIONS = [
   "2025-11-25",
@@ -174,8 +176,8 @@ const OSM_ATTRIBUTION = "Data © OpenStreetMap contributors, ODbL 1.0. https://w
 const MAX_QUERY_CHARS = 200;
 const GEOCODE_TTL = 86400; // 1 day
 const GEOCODE_EMPTY_TTL = 3600; // "no results": 1 hour
-const GEOCODE_CACHE_NAME = "geocode-v2";
-const GEOCODE_KEY_VERSION = "geo2"; // bump when the Nominatim request changes
+const GEOCODE_CACHE_NAME = "geocode-v3";
+const GEOCODE_KEY_VERSION = "geo3"; // bump when the Nominatim request changes
 let nominatimSpacingMs = 1100;
 const MEMORY_MAX = 500;
 
@@ -293,35 +295,94 @@ async function nominatimSearch(q, locale, layer) {
   );
 }
 
-// Search the name as given, and (for names, not addresses) also among points of
-// interest only, where stations are not crowded out by a town of the same name.
+// ---- rail station names: "כפר ברוך" -> "מגדל העמק - כפר ברוך" ----
+
+// Comparable word forms: punctuation removed, Hebrew article "ה" dropped, so
+// "האוניברסיטה" matches "אוניברסיטה" and "השמונה" matches "מרכז השמונה".
+function stationWords(s) {
+  return s
+    .toLowerCase()
+    .replace(/[-–'"`׳״().,/]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (/^ה[\u05d0-\u05ea]{2,}/.test(w) ? w.slice(1) : w));
+}
+
+const STATION_INDEX = RAIL_STATIONS.map(([id, he, en]) => ({
+  id,
+  he: he.replace(/\s*\(.*?\)\s*/g, " ").replace(/\s+/g, " ").trim(),
+  en: en.replace(/\s*\(.*?\)\s*/g, " ").replace(/\s+/g, " ").trim(),
+  words: [...stationWords(he), ...stationWords(en)],
+}));
+
+// Stations whose name contains every word of the query (word prefixes allowed).
+function matchStations(q) {
+  const qw = stationWords(q);
+  if (qw.length === 0) return [];
+  return STATION_INDEX.filter((st) => qw.every((w) => st.words.some((sw) => sw.startsWith(w))));
+}
+
+async function findStationRows(station, locale) {
+  const names = locale === "en" ? [station.en, station.he] : [station.he, station.en];
+  for (const name of names) {
+    const q = name.replace(/[-–]/g, " ").replace(/\s+/g, " ").trim();
+    const rows = (await nominatimSearch(q, locale)).filter((r) => transitRank(r) === 0);
+    if (rows.length) return rows;
+  }
+  return [];
+}
+
+function toResults(rows) {
+  const seen = new Set();
+  const out = [];
+  rows
+    .map((r, i) => ({ r, i, rank: transitRank(r) }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .forEach(({ r, rank }) => {
+      const lat = parseFloat(r.lat);
+      const lng = parseFloat(r.lon);
+      const id = r.place_id !== undefined ? String(r.place_id) : "";
+      // Same name at (almost) the same point is one place, even with two OSM ids.
+      const dup = `${r.display_name}|${lat.toFixed(3)}|${lng.toFixed(3)}`;
+      if ((id && seen.has(id)) || seen.has(dup)) return;
+      seen.add(id);
+      seen.add(dup);
+      out.push({
+        description: r.display_name.slice(0, 300),
+        kind: KIND[rank],
+        lat,
+        lng,
+        place_id: id || undefined,
+      });
+    });
+  return out.slice(0, 5);
+}
+
+// 1. If the query names a rail station (with words like "תחנת רכבת", or matching exactly one
+//    station), search that station's official name, so "כפר ברוך" finds
+//    "מגדל העמק - כפר ברוך" rather than the village.
+// 2. Otherwise search the name as given and, for names (not addresses), also among points
+//    of interest, where stations are not crowded out by a town of the same name.
 // Transit places go first.
 async function fetchNominatim(norm, locale) {
   const q = stripStationWords(norm);
+  const stationIntent = q !== norm;
+  const address = isAddressLike(q);
+
+  if (!address) {
+    const matches = matchStations(q);
+    if (matches.length === 1 || (stationIntent && matches.length > 0)) {
+      const stationRows = await findStationRows(matches[0], locale);
+      if (stationRows.length) {
+        const main = await nominatimSearch(q, locale).catch(() => []);
+        return toResults([...stationRows, ...main]);
+      }
+    }
+  }
+
   const main = await nominatimSearch(q, locale);
-  let poi = [];
-  if (!isAddressLike(q)) {
-    poi = await nominatimSearch(q, locale, "poi").catch(() => []);
-  }
-  const seen = new Set();
-  const merged = [];
-  for (const r of [...poi.filter((r) => transitRank(r) < 3), ...main, ...poi]) {
-    const id = r.place_id !== undefined ? String(r.place_id) : `${r.lat},${r.lon}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    merged.push(r);
-  }
-  return merged
-    .map((r, i) => ({ r, i, rank: transitRank(r) }))
-    .sort((a, b) => a.rank - b.rank || a.i - b.i)
-    .slice(0, 5)
-    .map(({ r, rank }) => ({
-      description: r.display_name.slice(0, 300),
-      kind: KIND[rank],
-      lat: parseFloat(r.lat),
-      lng: parseFloat(r.lon),
-      place_id: r.place_id !== undefined ? String(r.place_id) : undefined,
-    }));
+  const poi = address ? [] : await nominatimSearch(q, locale, "poi").catch(() => []);
+  return toResults([...poi.filter((r) => transitRank(r) < 3), ...main, ...poi]);
 }
 
 async function geocode(args, env, ctx) {
@@ -642,6 +703,7 @@ export default {
 // Exposed for tests.
 export const _test = {
   geoMemory,
+  matchStations,
   setNominatimSpacing(ms) {
     nominatimSpacingMs = ms;
   },

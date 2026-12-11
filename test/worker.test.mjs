@@ -211,9 +211,9 @@ test("geocode ranks train and bus stations first", async () => {
 });
 
 test("geocode caches name queries but not address-like ones", async () => {
-  await geocode("השמונה");
+  await geocode("עין גדי");
   assert.equal(calls.length, 2, "name search + POI search");
-  await geocode("  השמונה ");
+  await geocode("  עין גדי ");
   assert.equal(calls.length, 2, "second identical query served from cache");
   await geocode("חורב 2 חיפה");
   await geocode("חורב 2 חיפה");
@@ -282,13 +282,13 @@ test("Nominatim calls are spaced out", async () => {
   }
 });
 
-test("station words are removed and stations found via the POI layer rank first", async () => {
+test("a station name finds the station, not the town (station list)", async () => {
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
-    const u = new URL(String(url));
-    if (u.searchParams.get("layer") === "poi") {
+    const q = new URL(String(url)).searchParams.get("q");
+    if (q === "מגדל העמק כפר ברוך") {
       return Response.json([
-        { place_id: 7, lat: "32.647", lon: "35.209", display_name: "מגדל העמק – כפר ברוך", category: "railway", type: "station" },
+        { place_id: 7, lat: "32.647", lon: "35.209", display_name: "מגדל העמק - כפר ברוך", category: "railway", type: "station" },
       ]);
     }
     return Response.json([
@@ -300,8 +300,39 @@ test("station words are removed and stations found via the POI layer rank first"
   assert.equal(out.results[0].place_id, "7");
   assert.equal(out.results[0].kind, "train_station");
   assert.equal(out.results[1].place_id, "5");
-  for (const c of calls) assert.equal(new URL(c.url).searchParams.get("q"), "כפר ברוך");
+  assert.deepEqual(calls.map((c) => new URL(c.url).searchParams.get("q")), ["מגדל העמק כפר ברוך", "כפר ברוך"]);
+});
+
+test("names that are not stations use the POI layer too", async () => {
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    const poi = new URL(String(url)).searchParams.get("layer") === "poi";
+    return Response.json(poi
+      ? [{ place_id: 9, lat: "31.46", lon: "35.39", display_name: "עין גדי, תחנה", category: "highway", type: "bus_stop" }]
+      : [{ place_id: 8, lat: "31.46", lon: "35.38", display_name: "עין גדי", category: "place", type: "village" }]);
+  };
+  const out = JSON.parse((await geocode("עין גדי")).text);
+  assert.deepEqual(out.results.map((r) => r.place_id), ["9", "8"]);
   assert.deepEqual(calls.map((c) => new URL(c.url).searchParams.get("layer")), [null, "poi"]);
+});
+
+test("station matching", () => {
+  const ids = (q) => _test.matchStations(q).map((s) => s.id);
+  assert.deepEqual(ids("כפר ברוך"), ["1250"]);
+  assert.deepEqual(ids("תל אביב האוניברסיטה"), ["3600"]);
+  assert.deepEqual(ids("השמונה"), ["2100"]);
+  assert.deepEqual(ids("kfar barukh"), ["1250"]);
+  assert.ok(ids("תל אביב").length > 1, "ambiguous: no automatic station lookup");
+  assert.deepEqual(ids("עין גדי"), []);
+});
+
+test("duplicate places are merged", async () => {
+  nominatimReturns([
+    { place_id: 1, lat: "32.8223", lon: "34.9973", display_name: "חיפה מרכז השמונה", category: "railway", type: "station" },
+    { place_id: 2, lat: "32.8223", lon: "34.9973", display_name: "חיפה מרכז השמונה", category: "railway", type: "station" },
+  ]);
+  const out = JSON.parse((await geocode("עין גדי")).text);
+  assert.equal(out.results.length, 1);
 });
 
 test("station word stripping", async () => {
@@ -311,8 +342,11 @@ test("station word stripping", async () => {
     "תחנה מרכזית חיפה", "רכבת קלה אלנבי", "Central bus station"]) {
     await geocode(q);
   }
-  assert.deepEqual([...new Set(qs)], ["תל אביב האוניברסיטה", "השמונה", "Kfar Baruch",
-    "תחנה מרכזית חיפה", "רכבת קלה אלנבי", "Central bus station"]);
+  for (const q of ["תל אביב האוניברסיטה", "השמונה", "Kfar Baruch", "תחנה מרכזית חיפה", "רכבת קלה אלנבי",
+    "Central bus station"]) {
+    assert.ok(qs.includes(q), q);
+  }
+  assert.ok(!qs.some((q) => /תחנת|train station/i.test(q)));
 });
 
 test("directions description tells models to keep the user's time", async () => {

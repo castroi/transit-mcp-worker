@@ -33,14 +33,17 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
 - `geocode` follows the Nominatim policy (https://operations.osmfoundation.org/policies/nominatim/):
   identifying `User-Agent`; calls spaced about 1 s apart per isolate; OSM attribution in every
   result; off switch via the `GEOCODE_DISABLED` variable (dashboard, no deploy); queries max 200 chars.
-- `geocode` cache: memory (max 500 entries) plus Cache API `geocode-v2` (works on the custom domain
+- `geocode` cache: memory (max 500 entries) plus Cache API `geocode-v3` (works on the custom domain
   only, not workers.dev; per data center). Key = SHA-256 of version|locale|normalized query, never the
   raw text. TTL 1 day, empty results 1 hour, errors never. Queries containing digits (street
   addresses) are never cached, so the cache cannot reveal that an address was searched.
 - `geocode` ranks train stations, then bus stations/terminals, then bus stops, then other places
-  (`kind` field). For names (no digits) it runs two Nominatim searches: normal and `layer=poi`,
-  because a town can crowd out its station (OSM names the Kfar Baruch station
-  "מגדל העמק – כפר ברוך"). Words like "תחנת רכבת"/"train station" are removed first (they stop
+  (`kind` field). `src/stations.js` lists the 68 rail stations' official names (from
+  lirantal/railil, Apache-2.0). If the query has station words and matches a station, or matches
+  exactly one station, the Worker searches Nominatim for the official name ("כפר ברוך" ->
+  "מגדל העמק - כפר ברוך"), because a town crowds out its station. Otherwise it runs two searches:
+  normal and `layer=poi`. Duplicate places (same name and point) are merged. Matching drops the
+  Hebrew article "ה" ("האוניברסיטה" = "אוניברסיטה"). Words like "תחנת רכבת"/"train station" are removed first (they stop
   Nominatim from matching); "תחנה מרכזית", "bus station" and "רכבת קלה" are kept (part of names).
 - Bus Nearby's own `/geocode` (station database) is behind an anti-bot challenge and refuses
   server-side requests, so it cannot be used.
