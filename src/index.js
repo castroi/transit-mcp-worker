@@ -66,7 +66,12 @@ function toolDefinitions() {
     },
     {
       name: "directions",
-      description: "Get transit directions between two locations using Bus Nearby API",
+      description:
+        "Get public transit directions (bus, train, light rail) in Israel between two locations using the " +
+        "Bus Nearby API. Pass the user's date and time exactly as they said them: do not round, shift or " +
+        "add minutes, even to allow for walking. A time one minute after a departure can make the " +
+        "planner choose a much slower route. If the user gave no time, omit date and time (now). " +
+        "Results are sorted by arrival time; times are Israel local time.",
       inputSchema: {
         type: "object",
         properties: {
@@ -169,8 +174,8 @@ const OSM_ATTRIBUTION = "Data © OpenStreetMap contributors, ODbL 1.0. https://w
 const MAX_QUERY_CHARS = 200;
 const GEOCODE_TTL = 86400; // 1 day
 const GEOCODE_EMPTY_TTL = 3600; // "no results": 1 hour
-const GEOCODE_CACHE_NAME = "geocode-v1";
-const GEOCODE_KEY_VERSION = "geo1"; // bump when the Nominatim request changes
+const GEOCODE_CACHE_NAME = "geocode-v2";
+const GEOCODE_KEY_VERSION = "geo2"; // bump when the Nominatim request changes
 let nominatimSpacingMs = 1100;
 const MEMORY_MAX = 500;
 
@@ -243,13 +248,30 @@ async function sharedCache() {
   }
 }
 
-async function fetchNominatim(norm, locale) {
+// Words like "train station" stop Nominatim from matching the station's own name
+// (it is named e.g. "מגדל העמק – כפר ברוך"), so they are removed before searching.
+const STATION_WORDS = [
+  /תחנ(?:ת|ות) (?:ה)?רכבת(?! קלה)/g,
+  /(?:^|\s)(?:ה)?רכבת(?=\s|$)(?! קלה)/g,
+  /\b(?:train|railway|rail) stations?\b/gi,
+];
+// Not removed: "תחנה מרכזית", "bus station", "central station", "רכבת קלה": they are part of names.
+
+function stripStationWords(norm) {
+  let out = norm;
+  for (const re of STATION_WORDS) out = out.replace(re, " ");
+  out = out.replace(/\s+/g, " ").trim();
+  return out || norm;
+}
+
+async function nominatimSearch(q, locale, layer) {
   const url = new URL(NOMINATIM_URL);
-  url.searchParams.append("q", norm);
+  url.searchParams.append("q", q);
   url.searchParams.append("format", "jsonv2");
   url.searchParams.append("limit", "10");
   url.searchParams.append("countrycodes", "il");
   url.searchParams.append("addressdetails", "0");
+  if (layer) url.searchParams.append("layer", layer);
 
   const res = await throttled(() =>
     fetch(url.toString(), {
@@ -265,14 +287,32 @@ async function fetchNominatim(norm, locale) {
     throw new Error("Geocode API did not return JSON.");
   }
   if (!Array.isArray(data)) throw new Error("Geocode API returned an unexpected format.");
+  return data.filter(
+    (r) =>
+      Number.isFinite(parseFloat(r?.lat)) && Number.isFinite(parseFloat(r?.lon)) && typeof r?.display_name === "string"
+  );
+}
 
-  return data
+// Search the name as given, and (for names, not addresses) also among points of
+// interest only, where stations are not crowded out by a town of the same name.
+// Transit places go first.
+async function fetchNominatim(norm, locale) {
+  const q = stripStationWords(norm);
+  const main = await nominatimSearch(q, locale);
+  let poi = [];
+  if (!isAddressLike(q)) {
+    poi = await nominatimSearch(q, locale, "poi").catch(() => []);
+  }
+  const seen = new Set();
+  const merged = [];
+  for (const r of [...poi.filter((r) => transitRank(r) < 3), ...main, ...poi]) {
+    const id = r.place_id !== undefined ? String(r.place_id) : `${r.lat},${r.lon}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    merged.push(r);
+  }
+  return merged
     .map((r, i) => ({ r, i, rank: transitRank(r) }))
-    .filter(({ r }) => {
-      const lat = parseFloat(r?.lat);
-      const lng = parseFloat(r?.lon);
-      return Number.isFinite(lat) && Number.isFinite(lng) && typeof r?.display_name === "string";
-    })
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .slice(0, 5)
     .map(({ r, rank }) => ({

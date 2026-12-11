@@ -212,11 +212,12 @@ test("geocode ranks train and bus stations first", async () => {
 
 test("geocode caches name queries but not address-like ones", async () => {
   await geocode("השמונה");
+  assert.equal(calls.length, 2, "name search + POI search");
   await geocode("  השמונה ");
-  assert.equal(calls.length, 1, "second identical query served from cache");
+  assert.equal(calls.length, 2, "second identical query served from cache");
   await geocode("חורב 2 חיפה");
   await geocode("חורב 2 חיפה");
-  assert.equal(calls.length, 3, "queries with numbers are never cached");
+  assert.equal(calls.length, 4, "addresses: one search each, never cached");
 });
 
 test("geocode does not cache errors and caches empty results", async () => {
@@ -227,7 +228,7 @@ test("geocode does not cache errors and caches empty results", async () => {
   nominatimReturns([]);
   await geocode("xyzzy");
   await geocode("xyzzy");
-  assert.equal(calls.length, 3, "empty result cached");
+  assert.equal(calls.length, 4, "empty result cached");
 });
 
 test("geocode uses a hashed key in the shared cache", async () => {
@@ -279,4 +280,43 @@ test("Nominatim calls are spaced out", async () => {
   } finally {
     _test.setNominatimSpacing(0);
   }
+});
+
+test("station words are removed and stations found via the POI layer rank first", async () => {
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    const u = new URL(String(url));
+    if (u.searchParams.get("layer") === "poi") {
+      return Response.json([
+        { place_id: 7, lat: "32.647", lon: "35.209", display_name: "מגדל העמק – כפר ברוך", category: "railway", type: "station" },
+      ]);
+    }
+    return Response.json([
+      { place_id: 5, lat: "32.646", lon: "35.193", display_name: "כפר ברוך, מועצה אזורית עמק יזרעאל", category: "place", type: "village" },
+    ]);
+  };
+  const { text } = await geocode("תחנת רכבת כפר ברוך");
+  const out = JSON.parse(text);
+  assert.equal(out.results[0].place_id, "7");
+  assert.equal(out.results[0].kind, "train_station");
+  assert.equal(out.results[1].place_id, "5");
+  for (const c of calls) assert.equal(new URL(c.url).searchParams.get("q"), "כפר ברוך");
+  assert.deepEqual(calls.map((c) => new URL(c.url).searchParams.get("layer")), [null, "poi"]);
+});
+
+test("station word stripping", async () => {
+  const qs = [];
+  globalThis.fetch = async (url) => (qs.push(new URL(String(url)).searchParams.get("q")), Response.json([]));
+  for (const q of ["תחנת הרכבת תל אביב האוניברסיטה", "רכבת השמונה", "Kfar Baruch train station",
+    "תחנה מרכזית חיפה", "רכבת קלה אלנבי", "Central bus station"]) {
+    await geocode(q);
+  }
+  assert.deepEqual([...new Set(qs)], ["תל אביב האוניברסיטה", "השמונה", "Kfar Baruch",
+    "תחנה מרכזית חיפה", "רכבת קלה אלנבי", "Central bus station"]);
+});
+
+test("directions description tells models to keep the user's time", async () => {
+  const r = await rpc("tools/list");
+  const d = r.result.tools.find((t) => t.name === "directions").description;
+  assert.match(d, /exactly as they said/);
 });
