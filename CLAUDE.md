@@ -58,7 +58,11 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   can't read it. Spending limits: max 3 models per run, 1-10 repeats, 4000 output tokens per reply,
   4 tool calls per round and 12 per conversation; geocode answers are reused within a run. Actions
   are pinned to commit IDs. The summary lists, for each failed check, what the model sent or wrote
-  (made plain: no markdown characters, short). Failures outside the model (HTTP errors, timeouts) are "plumbing", reported apart. Not
+  (made plain: no markdown characters, short). Time, `arriveBy` and date are graded on the first
+  directions call (later calls may explore other times). Answers may state tool times, trip
+  durations (`durationMin` as H:MM) and the user's own times (also as 12-hour twins). Cases with a
+  date use weekdays, never "tomorrow" (it can land on Shabbat); run the eval Sunday to Thursday, the
+  summary warns otherwise. Failures outside the model (HTTP errors, timeouts) are "plumbing", reported apart. Not
   the kid-llm `llm-providers` package: its limits, crypto and sharing rules don't belong here.
 
 ## Known facts and lessons
