@@ -47,6 +47,9 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   Nominatim from matching); "תחנה מרכזית", "bus station" and "רכבת קלה" are kept (part of names).
 - Bus Nearby's own `/geocode` (station database) is behind an anti-bot challenge and refuses
   server-side requests, so it cannot be used.
+- `directions` `date` description gives today's Israel date with its weekday ("Friday 2026-12-18"), computed
+  per `tools/list` in `Asia/Jerusalem`. It was a UTC date without a weekday: wrong between 00:00 and 02:00/03:00
+  Israel time, and the eval saw models send the wrong date for "on Monday".
 - `directions` description tells models to pass the user's time exactly: requesting 13:55 for a
   13:54 train made Bus Nearby return a route 30 minutes slower than requesting 13:50.
 - Tests: `node --test` (upstream APIs mocked). Add tests with every change.
