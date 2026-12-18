@@ -94,6 +94,10 @@ console.log("\n" + summary);
 function summarize(rows) {
   const pct = (x) => `${(x * 100).toFixed(2)}%`;
   const lines = [`# Transit tool eval (${today}, ${repeats} run(s) per case)`, ""];
+  // Cases without a date mean "today": on Friday or Saturday Shabbat changes the routes and answers.
+  if ([5, 6].includes(new Date(`${today}T12:00:00Z`).getUTCDay())) {
+    lines.push("Warning: run on Friday or Saturday. Cases without a date get Shabbat routes; compare only with runs from Sunday to Thursday.", "");
+  }
   for (const model of models) {
     const mine = rows.filter((r) => r.model === model);
     const graded = mine.filter((r) => r.checks);

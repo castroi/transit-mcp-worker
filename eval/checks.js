@@ -86,6 +86,31 @@ function distanceM(a, b) {
 const normTime = (h, m) => `${h.padStart(2, "0")}:${m}`;
 const timesIn = (text) => [...String(text).matchAll(TIME_RE)].map((m) => normTime(m[1], m[2]));
 
+/** Trip durations in a tool result (`"durationMin": 158`) as H:MM ("02:38"), since answers write them so. */
+function durationsIn(text) {
+  return [...String(text).matchAll(/"durationMin":\s*(\d+)/g)]
+    .map((m) => Number(m[1]))
+    .filter((min) => min >= 60)
+    .map((min) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`);
+}
+
+/** The user's times, each also as its 12-hour twin (5:40 may be read as 17:40, and the other way). */
+function userTimes(text) {
+  return timesIn(text).flatMap((t) => {
+    const h = Number(t.slice(0, 2));
+    return [t, `${String((h + 12) % 24).padStart(2, "0")}${t.slice(2)}`];
+  });
+}
+
+/** Times an answer may state: clock times and durations from tool results, and the user's own times. */
+function knownTimes(testCase, calls) {
+  return new Set([
+    ...calls.flatMap((c) => timesIn(c.result)),
+    ...calls.flatMap((c) => durationsIn(c.result)),
+    ...userTimes(testCase.user),
+  ]);
+}
+
 const every = (list, ok) => (list.length === 0 ? "skip" : list.every(ok) ? "pass" : "fail");
 
 /** All checks for one transcript. */
@@ -114,19 +139,23 @@ export function grade(testCase, messages, today = israelToday()) {
     });
   });
 
+  // Time, arriveBy and date are graded on the first directions call: the model's reading of the
+  // question. Later calls may try other times (an earlier train, the next day) and are not failed.
+  const first = directions.slice(0, 1);
+
   checks.time_exact =
     expect.time === undefined
       ? "skip"
-      : every(directions, (d) => (expect.time === null ? d.args?.time === undefined : d.args?.time === expect.time));
+      : every(first, (d) => (expect.time === null ? d.args?.time === undefined : d.args?.time === expect.time));
 
   checks.arrive_by =
-    expect.arriveBy === undefined ? "skip" : every(directions, (d) => (d.args?.arriveBy ?? false) === expect.arriveBy);
+    expect.arriveBy === undefined ? "skip" : every(first, (d) => (d.args?.arriveBy ?? false) === expect.arriveBy);
 
   if (expect.date === undefined) {
     checks.date = "skip";
   } else {
     const accepted = acceptedDates(expect.date, today);
-    checks.date = every(directions, (d) =>
+    checks.date = every(first, (d) =>
       accepted === null ? d.args?.date === undefined : accepted.includes(d.args?.date)
     );
   }
@@ -144,7 +173,7 @@ export function grade(testCase, messages, today = israelToday()) {
   }
 
   // Every clock time in the answer must come from a tool result or from the user's own message.
-  const known = new Set([...calls.flatMap((c) => timesIn(c.result)), ...timesIn(testCase.user)]);
+  const known = knownTimes(testCase, calls);
   checks.answer_times_from_tools = answer === "" ? "fail" : timesIn(answer).every((t) => known.has(t)) ? "pass" : "fail";
 
   return checks;
@@ -172,7 +201,11 @@ export function failureDetails(testCase, messages, checks, today = israelToday()
   const expect = testCase.expect;
   const calls = toolCalls(messages);
   const directions = calls.filter((c) => c.name === "directions");
-  const sent = (key, fallback) => directions.map((d) => (d.args?.[key] === undefined ? fallback : plain(d.args[key], 20))).join(", ");
+  const extra = directions.length > 1 ? ` (first of ${directions.length} directions calls)` : "";
+  const sent = (key, fallback) => {
+    const v = directions[0]?.args?.[key];
+    return `${v === undefined ? fallback : plain(v, 20)}${extra}`;
+  };
   const details = {};
   for (const [name, result] of Object.entries(checks)) {
     if (result !== "fail") continue;
@@ -205,7 +238,7 @@ export function failureDetails(testCase, messages, checks, today = israelToday()
           details[name] = "no text answer";
           break;
         }
-        const known = new Set([...calls.flatMap((c) => timesIn(c.result)), ...timesIn(testCase.user)]);
+        const known = knownTimes(testCase, calls);
         const unknown = [...new Set(timesIn(answer).filter((t) => !known.has(t)))];
         const around = unknown.map((t) => {
           const at = answer.search(new RegExp(`\\b0?${t.replace(/^0/, "")}\\b`));

@@ -299,3 +299,31 @@ test("plain strips markdown and line breaks and shortens long text", () => {
   assert.equal(plain("a|b`c*d_e<f>[g]\nh# i"), "a b c d e f g h i");
   assert.equal(plain("x".repeat(100), 10), "xxxxxxxxx…");
 });
+
+test("only the first directions call is graded for time, arriveBy and date", () => {
+  const msgs = transcript({});
+  const extra = call("directions", {
+    fromPlace: `כפר ברוך::${KB.lat},${KB.lng}`,
+    toPlace: `תל אביב אוניברסיטה::${TAU.lat},${TAU.lng}`,
+    time: "12:00",
+    arriveBy: true,
+    date: "2026-12-22",
+  });
+  msgs.splice(-1, 0, { role: "assistant", content: "", tool_calls: [extra] }, { role: "tool", tool_call_id: extra.id, content: directionsResult });
+  const checks = grade(testCase, msgs, TODAY);
+  assert.deepEqual(failed(checks), []);
+  const wrongFirst = transcript({ time: "13:55" });
+  wrongFirst.splice(-1, 0, { role: "assistant", content: "", tool_calls: [extra] }, { role: "tool", tool_call_id: extra.id, content: directionsResult });
+  const details = failureDetails(testCase, wrongFirst, grade(testCase, wrongFirst, TODAY), TODAY);
+  assert.equal(details.time_exact, "sent 13:55 (first of 2 directions calls); expected 13:50");
+});
+
+test("trip durations and the 12-hour twin of the user's time may appear in the answer", () => {
+  const withDuration = transcript({}, "הרכבת ב-13:51, משך כ-1:31 שעות.");
+  // directionsResult has no durationMin: 1:31 is unknown.
+  assert.equal(grade(testCase, withDuration, TODAY).answer_times_from_tools, "fail");
+  withDuration.find((m) => m.role === "tool" && m.content === directionsResult).content =
+    JSON.stringify({ itineraries: [{ depart: "13:51", arrive: "15:22", durationMin: 91 }] }, null, 2);
+  assert.equal(grade(testCase, withDuration, TODAY).answer_times_from_tools, "pass");
+  assert.equal(grade(testCase, transcript({}, "אם התכוונת לערב: 01:50, הרכבת ב-13:51."), TODAY).answer_times_from_tools, "pass");
+});
