@@ -160,3 +160,61 @@ export function wilson(k, n) {
   const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
   return [Math.max(0, centre - half), Math.min(1, centre + half)];
 }
+
+/** Model-written text made safe for a markdown summary: no markup characters, one line, short. */
+export function plain(value, max = 80) {
+  const text = String(value).replace(/[\r\n\t]+/g, " ").replace(/[|`*_<>[\]\\#]/g, " ").replace(/ {2,}/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** What each failed check saw, one short line per check, for the summary. */
+export function failureDetails(testCase, messages, checks, today = israelToday()) {
+  const expect = testCase.expect;
+  const calls = toolCalls(messages);
+  const directions = calls.filter((c) => c.name === "directions");
+  const sent = (key, fallback) => directions.map((d) => (d.args?.[key] === undefined ? fallback : plain(d.args[key], 20))).join(", ");
+  const details = {};
+  for (const [name, result] of Object.entries(checks)) {
+    if (result !== "fail") continue;
+    switch (name) {
+      case "directions_called":
+        details[name] = "no directions call";
+        break;
+      case "geocode_first":
+        details[name] = `tool order: ${plain(calls.map((c) => c.name).join(" > "), 120)}`;
+        break;
+      case "coords_from_geocode":
+      case "from_place":
+      case "to_place":
+        details[name] = directions.map((d) => `${plain(d.args?.fromPlace, 60)} -> ${plain(d.args?.toPlace, 60)}`).join("; ");
+        break;
+      case "time_exact":
+        details[name] = `sent ${sent("time", "no time")}; expected ${expect.time === null ? "no time" : expect.time}`;
+        break;
+      case "arrive_by":
+        details[name] = `sent ${sent("arriveBy", "false")}; expected ${expect.arriveBy}`;
+        break;
+      case "date": {
+        const accepted = acceptedDates(expect.date, today);
+        details[name] = `sent ${sent("date", "no date")}; expected ${accepted === null ? "no date" : accepted.map((d) => d ?? "no date").join(" or ")}`;
+        break;
+      }
+      case "answer_times_from_tools": {
+        const answer = finalAnswer(messages);
+        if (answer === "") {
+          details[name] = "no text answer";
+          break;
+        }
+        const known = new Set([...calls.flatMap((c) => timesIn(c.result)), ...timesIn(testCase.user)]);
+        const unknown = [...new Set(timesIn(answer).filter((t) => !known.has(t)))];
+        const around = unknown.map((t) => {
+          const at = answer.search(new RegExp(`\\b0?${t.replace(/^0/, "")}\\b`));
+          return at < 0 ? t : `"${plain(answer.slice(Math.max(0, at - 30), at + 15), 60)}"`;
+        });
+        details[name] = `not in any tool result: ${unknown.join(", ")}; ${around.join("; ")}`;
+        break;
+      }
+    }
+  }
+  return details;
+}
