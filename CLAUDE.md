@@ -62,7 +62,11 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   directions call (later calls may explore other times). Answers may state tool times, trip
   durations (`durationMin` as H:MM) and the user's own times (also as 12-hour twins). Cases with a
   date use weekdays, never "tomorrow" (it can land on Shabbat); run the eval Sunday to Thursday, the
-  summary warns otherwise. Failures outside the model (HTTP errors, timeouts) are "plumbing", reported apart. Not
+  summary warns otherwise. Description variants (`eval/variants/<name>.json`, `append` or
+  `description` per tool, with a `why`) are chosen in the Run form and change descriptions for that
+  run only: measure a wording there, then move the winner into `src/index.js` (main deploys). The
+  summary lists plumbing failures and why a reply ended (e.g. `length` = max_tokens reached). Clock
+  times in an answer that no tool returned fail, slack advice too (owner's choice, Dec 2026). Failures outside the model (HTTP errors, timeouts) are "plumbing", reported apart. Not
   the kid-llm `llm-providers` package: its limits, crypto and sharing rules don't belong here.
 
 ## Known facts and lessons

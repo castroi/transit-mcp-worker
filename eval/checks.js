@@ -108,6 +108,8 @@ function knownTimes(testCase, calls) {
     ...calls.flatMap((c) => timesIn(c.result)),
     ...calls.flatMap((c) => durationsIn(c.result)),
     ...userTimes(testCase.user),
+    // The case's expected time is the user's time written as HH:MM ("by 9" -> 09:00).
+    ...(typeof testCase.expect?.time === "string" ? userTimes(testCase.expect.time) : []),
   ]);
 }
 

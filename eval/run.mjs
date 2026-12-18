@@ -8,13 +8,14 @@ import { readFile, mkdir, writeFile, appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import worker from "../src/index.js";
 import { failureDetails, grade, israelToday, wilson } from "./checks.js";
-import { PlumbingError, runConversation, toOpenAiTools, veniceChat, workerTools } from "./client.js";
+import { PlumbingError, applyVariant, runConversation, toOpenAiTools, veniceChat, workerTools } from "./client.js";
 
 const { values: opts } = parseArgs({
   options: {
     model: { type: "string" },
     repeats: { type: "string", default: "3" },
     cases: { type: "string", default: "" },
+    variant: { type: "string", default: "" },
     worker: { type: "string", default: "https://transit-mcp.foondy.uk/mcp" },
     out: { type: "string", default: new URL("./out", import.meta.url).pathname },
   },
@@ -52,7 +53,22 @@ const listed = await worker.fetch(
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
   })
 );
-const tools = toOpenAiTools((await listed.json()).result.tools);
+// A variant changes tool descriptions for this run only, so a wording can be measured before it
+// goes into src/index.js (the eval key runs from main only, and main deploys the Worker).
+let variant = null;
+if (opts.variant) {
+  if (!/^[a-z0-9-]{1,40}$/.test(opts.variant)) {
+    console.error("--variant must be a file name from eval/variants (letters, digits, dashes).");
+    process.exit(2);
+  }
+  try {
+    variant = JSON.parse(await readFile(new URL(`./variants/${opts.variant}.json`, import.meta.url), "utf8"));
+  } catch {
+    console.error(`No readable variant eval/variants/${opts.variant}.json.`);
+    process.exit(2);
+  }
+}
+const tools = applyVariant(toOpenAiTools((await listed.json()).result.tools), variant);
 
 const callTool = workerTools({ url: opts.worker });
 const today = israelToday();
@@ -71,6 +87,8 @@ for (const model of models) {
         row.checks = grade(testCase, transcript.messages, today);
         row.details = failureDetails(testCase, transcript.messages, row.checks, today);
         if (transcript.stoppedAtLimit) row.stoppedAtLimit = true;
+        const lastFinish = transcript.finishReasons.at(-1);
+        if (lastFinish && lastFinish !== "stop") row.finishReason = lastFinish;
       } catch (e) {
         if (!(e instanceof PlumbingError)) throw e;
         row.plumbing = e.message;
@@ -93,7 +111,7 @@ console.log("\n" + summary);
 
 function summarize(rows) {
   const pct = (x) => `${(x * 100).toFixed(2)}%`;
-  const lines = [`# Transit tool eval (${today}, ${repeats} run(s) per case)`, ""];
+  const lines = [`# Transit tool eval (${today}, ${repeats} run(s) per case, variant: ${opts.variant || "none"})`, ""];
   // Cases without a date mean "today": on Friday or Saturday Shabbat changes the routes and answers.
   if ([5, 6].includes(new Date(`${today}T12:00:00Z`).getUTCDay())) {
     lines.push("Warning: run on Friday or Saturday. Cases without a date get Shabbat routes; compare only with runs from Sunday to Thursday.", "");
@@ -115,9 +133,15 @@ function summarize(rows) {
       lines.push("", "Failed runs:", "");
       for (const r of failures) {
         const failed = Object.entries(r.checks).filter(([, v]) => v === "fail").map(([k]) => k);
-        lines.push(`- ${r.case} #${r.run}: ${failed.join(", ")}`);
+        const ended = [r.stoppedAtLimit ? "stopped at the round limit" : "", r.finishReason ? `last reply ended: ${r.finishReason}` : ""].filter(Boolean).join(", ");
+        lines.push(`- ${r.case} #${r.run}: ${failed.join(", ")}${ended ? ` (${ended})` : ""}`);
         for (const name of failed) if (r.details?.[name]) lines.push(`  - ${name}: ${r.details[name]}`);
       }
+    }
+    const plumbing = mine.filter((r) => r.plumbing);
+    if (plumbing.length) {
+      lines.push("", "Plumbing failures:", "");
+      for (const r of plumbing) lines.push(`- ${r.case} #${r.run}: ${r.plumbing}`);
     }
     lines.push("");
   }
