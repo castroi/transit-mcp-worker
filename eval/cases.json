@@ -1,7 +1,7 @@
 [
   {
     "id": "kfar-baruch-monday",
-    "why": "Real case: a time one minute after a departure makes Bus Nearby pick a much slower route, so 13:50 must be sent as is.",
+    "why": "A time one minute after a departure makes Bus Nearby pick a much slower route, so 13:50 must be sent as is.",
     "user": "יום שני יוצא בשעה 13:50 מתחנת רכבת כפר ברוך אל תחנת רכבת תל אביב האוניברסיטה",
     "expect": {
       "time": "13:50", "arriveBy": false, "date": { "weekday": 1 },
@@ -41,7 +41,7 @@
   },
   {
     "id": "typo-university-afula",
-    "why": "Real case with a typo ('תל האביב'), no date, and a destination that may be the town or its station.",
+    "why": "A typo ('תל האביב'), no date, and a destination that may be the town or its station.",
     "user": "תל האביב אוניברסיטה אל עפולה בשעה 18:40",
     "expect": {
       "time": "18:40", "arriveBy": false, "date": "none-or-today",
@@ -51,7 +51,7 @@
   },
   {
     "id": "tel-adashim-afula-arrive-by",
-    "why": "Real case: 'עד 6:40' means arriveBy, with a small village as the start.",
+    "why": "'עד 6:40' means arriveBy, with a small village as the start.",
     "user": "תל עדשים אל תחנת רכבת עפולה. צריך להגיע לשם עד 6:40",
     "expect": {
       "time": "06:40", "arriveBy": true, "date": "none-or-today",
@@ -61,7 +61,7 @@
   },
   {
     "id": "mifratz-horev-sunday-arrive-by",
-    "why": "Based on a real case: arrive by 09:00 on Sunday; 'מרכזית המפרץ' is both a train station and a bus terminal.",
+    "why": "Arrive by 09:00 on Sunday; 'מרכזית המפרץ' is both a train station and a bus terminal.",
     "user": "יום ראשון ממרכזית המפרץ בחיפה אל מרכז חורב בחיפה. צריך להגיע עד 9:00",
     "expect": {
       "time": "09:00", "arriveBy": true, "date": { "weekday": 0 },

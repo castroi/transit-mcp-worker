@@ -4,6 +4,11 @@
 export const VENICE_BASE_URL = "https://api.venice.ai/api/v1";
 const CHAT_TIMEOUT_MS = 120_000;
 const TOOL_TIMEOUT_MS = 30_000;
+// Spending limits: every reply is capped, and so are tool calls, per round and per conversation.
+export const MAX_OUTPUT_TOKENS = 4000;
+export const MAX_CALLS_PER_ROUND = 4;
+export const MAX_CALLS_PER_CONVERSATION = 12;
+export const TOOL_LIMIT_TEXT = "Error: too many tool calls. Answer with what you have.";
 
 /** Thrown for failures outside the model's control (HTTP errors, timeouts): reported apart from grades. */
 export class PlumbingError extends Error {}
@@ -28,6 +33,7 @@ export function veniceChat({ apiKey, model, baseUrl = VENICE_BASE_URL, fetchFn =
           model,
           messages,
           tools,
+          max_tokens: MAX_OUTPUT_TOKENS,
           venice_parameters: { include_venice_system_prompt: false },
         }),
         signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
@@ -43,13 +49,19 @@ export function veniceChat({ apiKey, model, baseUrl = VENICE_BASE_URL, fetchFn =
   };
 }
 
-/** Calls one tool on the Worker over MCP (stateless JSON-RPC) and returns its text. */
+/**
+ * Calls one tool on the Worker over MCP (stateless JSON-RPC) and returns its text. A geocode answer
+ * is kept for the rest of the run, so repeated queries don't reach Nominatim again.
+ */
 export function workerTools({ url, fetchFn = fetch, geocodeSpacingMs = 1100 }) {
   let lastGeocode = 0;
   let id = 0;
+  const geocodeCache = new Map();
   return async (name, args) => {
+    const cacheKey = name === "geocode" ? JSON.stringify([args.locale, args.query]) : null;
+    if (cacheKey && geocodeCache.has(cacheKey)) return geocodeCache.get(cacheKey);
     // Nominatim allows about one request a second: never send geocode calls faster than that.
-    if (name === "geocode") {
+    if (cacheKey) {
       const wait = lastGeocode + geocodeSpacingMs - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       lastGeocode = Date.now();
@@ -69,7 +81,9 @@ export function workerTools({ url, fetchFn = fetch, geocodeSpacingMs = 1100 }) {
     const body = await res.json();
     // A JSON-RPC error (unknown tool, bad arguments) is the model's doing: it gets the message back.
     if (body.error) return `Error: ${body.error.message}`;
-    return body.result?.content?.map((c) => c.text).join("\n") ?? "";
+    const text = body.result?.content?.map((c) => c.text).join("\n") ?? "";
+    if (cacheKey && !body.result?.isError) geocodeCache.set(cacheKey, text);
+    return text;
   };
 }
 
@@ -79,6 +93,7 @@ export function workerTools({ url, fetchFn = fetch, geocodeSpacingMs = 1100 }) {
  */
 export async function runConversation({ chat, callTool, tools, user, maxRounds = 6 }) {
   const messages = [{ role: "user", content: user }];
+  let callsMade = 0;
   for (let round = 0; round <= maxRounds; round++) {
     const reply = await chat(messages, tools);
     const calls = Array.isArray(reply.tool_calls) ? reply.tool_calls : [];
@@ -89,7 +104,13 @@ export async function runConversation({ chat, callTool, tools, user, maxRounds =
     messages.push(assistant);
     if (calls.length === 0) return { messages, rounds: round };
     if (round === maxRounds) return { messages, rounds: round, stoppedAtLimit: true };
-    for (const call of calls) {
+    for (const [index, call] of calls.entries()) {
+      // Every call gets an answer (the API requires one per call id); past a limit it is a refusal.
+      if (index >= MAX_CALLS_PER_ROUND || callsMade >= MAX_CALLS_PER_CONVERSATION) {
+        messages.push({ role: "tool", tool_call_id: call.id, content: TOOL_LIMIT_TEXT });
+        continue;
+      }
+      callsMade++;
       let args;
       try {
         args = JSON.parse(call.function?.arguments || "{}");

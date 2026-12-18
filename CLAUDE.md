@@ -53,8 +53,11 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
 - Eval (`eval/`): cases (public places only, never a user's real chat), code checks, and a plain
   OpenAI-compatible client for Venice (`include_venice_system_prompt: false`, no system prompt, no
   skill). Tool descriptions come from the checkout; tools run on the live Worker (GitHub Actions
-  can't reach Bus Nearby directly). Started by hand from Actions (`eval.yml`, `VENICE_API_KEY`
-  secret). Failures outside the model (HTTP errors, timeouts) are "plumbing", reported apart. Not
+  can't reach Bus Nearby directly). Started by hand from Actions (`eval.yml`). The `VENICE_API_KEY`
+  secret lives in the `eval` environment (main only, owner approval), so code on another branch
+  can't read it. Spending limits: max 3 models per run, 1-10 repeats, 4000 output tokens per reply,
+  4 tool calls per round and 12 per conversation; geocode answers are reused within a run. Actions
+  are pinned to commit IDs. Failures outside the model (HTTP errors, timeouts) are "plumbing", reported apart. Not
   the kid-llm `llm-providers` package: its limits, crypto and sharing rules don't belong here.
 
 ## Known facts and lessons

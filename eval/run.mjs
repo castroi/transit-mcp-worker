@@ -26,6 +26,10 @@ if (!opts.model || !apiKey) {
   process.exit(2);
 }
 const models = opts.model.split(",").map((m) => m.trim()).filter(Boolean);
+if (models.length > 3) {
+  console.error("At most 3 models per run.");
+  process.exit(2);
+}
 const repeats = Number(opts.repeats);
 if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10) {
   console.error("--repeats must be a whole number from 1 to 10.");

@@ -30,7 +30,9 @@ user's time sent exactly, `arriveBy`, the date, the places, and no clock time in
 tool returned. Cases are public places only (`eval/cases.json`); the checks are code (`eval/checks.js`).
 
 Run it from GitHub: Actions → "Transit tool eval" → Run workflow, with Venice model ids. It needs
-the `VENICE_API_KEY` repository secret and costs tokens on that key. Tool descriptions come from the
+the `VENICE_API_KEY` secret in a GitHub environment named `eval` (deployment branches: `main`
+only; required reviewer: the owner), and costs tokens on that key. Each run is capped: at most 3
+models, 10 repeats, 4000 output tokens per reply and 12 tool calls per conversation. Tool descriptions come from the
 checked-out code; the tools run on the live Worker. Locally:
 
 ```

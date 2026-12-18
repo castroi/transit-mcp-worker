@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { acceptedDates, grade, israelToday, wilson } from "../eval/checks.js";
-import { PlumbingError, runConversation, toOpenAiTools, veniceChat, workerTools } from "../eval/client.js";
+import { MAX_OUTPUT_TOKENS, PlumbingError, TOOL_LIMIT_TEXT, runConversation, toOpenAiTools, veniceChat, workerTools } from "../eval/client.js";
 
 const TODAY = "2026-12-17"; // a Thursday
 const KB = { lat: 32.6472074, lng: 35.2094541 };
@@ -219,4 +219,60 @@ test("workerTools returns the tool's text, passes JSON-RPC errors to the model a
 
   const down = workerTools({ url: "https://w/mcp", fetchFn: async () => new Response("", { status: 502 }) });
   await assert.rejects(down("directions", {}), PlumbingError);
+});
+
+test("runConversation refuses tool calls past the per-round and per-conversation limits", async () => {
+  const many = (k) => Array.from({ length: k }, (_, i) => call("geocode", { query: `q${i}` }));
+  const replies = [{ content: "", tool_calls: many(6) }, { content: "", tool_calls: many(4) }, { content: "", tool_calls: many(4) }, { content: "done" }];
+  let made = 0;
+  const result = await runConversation({
+    chat: async () => replies.shift(),
+    callTool: async () => {
+      made++;
+      return "{}";
+    },
+    tools: [],
+    user: "hi",
+  });
+  // 4 of the first 6 run, then 4, then 4 more until 12 in all; every call id still gets an answer.
+  assert.equal(made, 12);
+  const toolMessages = result.messages.filter((m) => m.role === "tool");
+  assert.equal(toolMessages.length, 14);
+  assert.equal(toolMessages.filter((m) => m.content === TOOL_LIMIT_TEXT).length, 2);
+});
+
+test("veniceChat caps the reply length", async () => {
+  let body;
+  const chat = veniceChat({
+    apiKey: "k",
+    model: "m",
+    fetchFn: async (url, init) => {
+      body = JSON.parse(init.body);
+      return Response.json({ choices: [{ message: { content: "hi" } }] });
+    },
+  });
+  await chat([], []);
+  assert.equal(body.max_tokens, MAX_OUTPUT_TOKENS);
+});
+
+test("workerTools keeps geocode answers for the run, but not errors or directions", async () => {
+  let fetched = 0;
+  const callTool = workerTools({
+    url: "https://w/mcp",
+    geocodeSpacingMs: 0,
+    fetchFn: async (url, init) => {
+      fetched++;
+      const { params } = JSON.parse(init.body);
+      const isError = params.arguments.query === "bad";
+      return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: `r${fetched}` }], ...(isError ? { isError: true } : {}) } });
+    },
+  });
+  assert.equal(await callTool("geocode", { locale: "he", query: "a" }), "r1");
+  assert.equal(await callTool("geocode", { locale: "he", query: "a" }), "r1");
+  assert.equal(await callTool("geocode", { locale: "en", query: "a" }), "r2");
+  await callTool("geocode", { locale: "he", query: "bad" });
+  await callTool("geocode", { locale: "he", query: "bad" });
+  await callTool("directions", { fromPlace: "x" });
+  await callTool("directions", { fromPlace: "x" });
+  assert.equal(fetched, 6);
 });
