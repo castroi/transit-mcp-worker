@@ -35,8 +35,16 @@ const OPTIMIZE_MODES = ["QUICK", "SAFE", "FLAT", "GREENWAYS", "TRIANGLE"];
 
 // ---------------------------------------------------------------- tools ----
 
+// The date in Israel, not UTC: between 00:00 and 02:00/03:00 Israel time UTC is still yesterday.
+// The weekday is given too, because models map "on Monday" to a date wrongly without it.
+const israelDateFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+const israelWeekdayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "long" });
+function israelToday(now = new Date()) {
+  return `${israelWeekdayFmt.format(now)} ${israelDateFmt.format(now)}`;
+}
+
 function toolDefinitions() {
-  const today = new Date().toISOString().split("T")[0];
+  const today = israelToday();
   const place = (what) => ({
     type: "string",
     pattern: PLACE_RE.source,
@@ -128,7 +136,7 @@ function toolDefinitions() {
           },
           date: {
             type: "string",
-            description: `Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08) dont use past dates only future dates from today ${today}`,
+            description: `Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08) dont use past dates only future dates from today, which is ${today} in Israel`,
           },
           time: {
             type: "string",
@@ -703,6 +711,7 @@ export default {
 // Exposed for tests.
 export const _test = {
   geoMemory,
+  israelToday,
   matchStations,
   setNominatimSpacing(ms) {
     nominatimSpacingMs = ms;

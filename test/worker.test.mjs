@@ -354,3 +354,18 @@ test("directions description tells models to keep the user's time", async () => 
   const d = r.result.tools.find((t) => t.name === "directions").description;
   assert.match(d, /exactly as they said/);
 });
+
+test("today in the description is the Israel date with its weekday, not UTC", () => {
+  // 23:30 UTC on Thursday 17 Dec 2026 is 01:30 on Friday 18 Dec in Israel.
+  assert.equal(_test.israelToday(new Date(Date.UTC(2026, 11, 17, 23, 30))), "Friday 2026-12-18");
+  // Summer time (UTC+3): 21:30 UTC on Sunday 12 Jul 2026 is 00:30 on Monday 13 Jul.
+  assert.equal(_test.israelToday(new Date(Date.UTC(2026, 6, 12, 21, 30))), "Monday 2026-07-13");
+  assert.equal(_test.israelToday(new Date(Date.UTC(2026, 11, 17, 12, 0))), "Thursday 2026-12-17");
+});
+
+test("directions date description names today's Israel date and weekday", async () => {
+  const r = await rpc("tools/list");
+  const desc = r.result.tools.find((t) => t.name === "directions").inputSchema.properties.date.description;
+  assert.ok(desc.includes(`from today, which is ${_test.israelToday()} in Israel`), desc);
+  assert.match(desc, /(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day \d{4}-\d{2}-\d{2}/);
+});
