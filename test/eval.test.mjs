@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { acceptedDates, grade, israelToday, wilson } from "../eval/checks.js";
+import { acceptedDates, failureDetails, grade, israelToday, plain, wilson } from "../eval/checks.js";
 import { MAX_OUTPUT_TOKENS, PlumbingError, TOOL_LIMIT_TEXT, runConversation, toOpenAiTools, veniceChat, workerTools } from "../eval/client.js";
 
 const TODAY = "2026-12-17"; // a Thursday
@@ -275,4 +275,27 @@ test("workerTools keeps geocode answers for the run, but not errors or direction
   await callTool("directions", { fromPlace: "x" });
   await callTool("directions", { fromPlace: "x" });
   assert.equal(fetched, 6);
+});
+
+test("failureDetails says what the model sent for each failed check", () => {
+  const msgs = transcript({ time: "13:55", arriveBy: true, date: "2026-12-22" }, "צא ב-13:40, הרכבת ב-13:51.");
+  const checks = grade(testCase, msgs, TODAY);
+  const details = failureDetails(testCase, msgs, checks, TODAY);
+  assert.equal(details.time_exact, "sent 13:55; expected 13:50");
+  assert.equal(details.arrive_by, "sent true; expected false");
+  assert.equal(details.date, "sent 2026-12-22; expected 2026-12-21");
+  assert.match(details.answer_times_from_tools, /^not in any tool result: 13:40; "צא ב-13:40/);
+  assert.equal(details.coords_from_geocode, undefined, "passed checks get no details");
+});
+
+test("failureDetails reports missing calls and answers", () => {
+  const msgs = [{ role: "user", content: "x" }, { role: "assistant", content: "" }];
+  const details = failureDetails(testCase, msgs, grade(testCase, msgs, TODAY), TODAY);
+  assert.equal(details.directions_called, "no directions call");
+  assert.equal(details.answer_times_from_tools, "no text answer");
+});
+
+test("plain strips markdown and line breaks and shortens long text", () => {
+  assert.equal(plain("a|b`c*d_e<f>[g]\nh# i"), "a b c d e f g h i");
+  assert.equal(plain("x".repeat(100), 10), "xxxxxxxxx…");
 });

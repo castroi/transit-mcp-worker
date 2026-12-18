@@ -7,7 +7,7 @@
 import { readFile, mkdir, writeFile, appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import worker from "../src/index.js";
-import { grade, israelToday, wilson } from "./checks.js";
+import { failureDetails, grade, israelToday, wilson } from "./checks.js";
 import { PlumbingError, runConversation, toOpenAiTools, veniceChat, workerTools } from "./client.js";
 
 const { values: opts } = parseArgs({
@@ -69,6 +69,7 @@ for (const model of models) {
       try {
         transcript = await runConversation({ chat, callTool, tools, user: testCase.user });
         row.checks = grade(testCase, transcript.messages, today);
+        row.details = failureDetails(testCase, transcript.messages, row.checks, today);
         if (transcript.stoppedAtLimit) row.stoppedAtLimit = true;
       } catch (e) {
         if (!(e instanceof PlumbingError)) throw e;
@@ -111,6 +112,7 @@ function summarize(rows) {
       for (const r of failures) {
         const failed = Object.entries(r.checks).filter(([, v]) => v === "fail").map(([k]) => k);
         lines.push(`- ${r.case} #${r.run}: ${failed.join(", ")}`);
+        for (const name of failed) if (r.details?.[name]) lines.push(`  - ${name}: ${r.details[name]}`);
       }
     }
     lines.push("");
