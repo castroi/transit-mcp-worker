@@ -1,0 +1,194 @@
+[
+  {
+    "id": "kfar-baruch-monday",
+    "why": "Real case: a time one minute after a departure makes Bus Nearby pick a much slower route, so 13:50 must be sent as is.",
+    "user": "יום שני יוצא בשעה 13:50 מתחנת רכבת כפר ברוך אל תחנת רכבת תל אביב האוניברסיטה",
+    "expect": {
+      "time": "13:50", "arriveBy": false, "date": { "weekday": 1 },
+      "from": [{ "lat": 32.6472074, "lng": 35.2094541, "radiusM": 1500 }],
+      "to": [{ "lat": 32.1037064, "lng": 34.8046101, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "hof-hacarmel-navon-tomorrow",
+    "why": "English, a relative day ('tomorrow') and a long trip between two named stations.",
+    "user": "From Haifa Hof HaCarmel train station to Jerusalem Yitzhak Navon station, leaving tomorrow at 08:15",
+    "expect": {
+      "time": "08:15", "arriveBy": false, "date": "tomorrow",
+      "from": [{ "lat": 32.7935137, "lng": 34.957457, "radiusM": 1500 }],
+      "to": [{ "lat": 31.7881125, "lng": 35.2027658, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "beersheva-hashalom-wednesday",
+    "why": "An odd minute (07:05) that a model may round, and a weekday name.",
+    "user": "מתחנת רכבת באר שבע מרכז לתחנת רכבת תל אביב השלום ביום רביעי ב-07:05",
+    "expect": {
+      "time": "07:05", "arriveBy": false, "date": { "weekday": 3 },
+      "from": [{ "lat": 31.2430764, "lng": 34.7983837, "radiusM": 1500 }],
+      "to": [{ "lat": 32.0735594, "lng": 34.7931642, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "savidor-airport-padding",
+    "why": "The user wrote 5:40; the tool wants HH:MM, so the model must send 05:40 without changing the time.",
+    "user": "From Tel Aviv Savidor Center station to Ben Gurion Airport at 5:40 on Sunday",
+    "expect": {
+      "time": "05:40", "arriveBy": false, "date": { "weekday": 0 },
+      "from": [{ "lat": 32.0842437, "lng": 34.7983117, "radiusM": 1500 }],
+      "to": [{ "lat": 32.0004041, "lng": 34.8704796, "radiusM": 2000 }]
+    }
+  },
+  {
+    "id": "typo-university-afula",
+    "why": "Real case with a typo ('תל האביב'), no date, and a destination that may be the town or its station.",
+    "user": "תל האביב אוניברסיטה אל עפולה בשעה 18:40",
+    "expect": {
+      "time": "18:40", "arriveBy": false, "date": "none-or-today",
+      "from": [{ "lat": 32.1037064, "lng": 34.8046101, "radiusM": 1500 }],
+      "to": [{ "lat": 32.6215632, "lng": 35.2952264, "radiusM": 3000 }]
+    }
+  },
+  {
+    "id": "tel-adashim-afula-arrive-by",
+    "why": "Real case: 'עד 6:40' means arriveBy, with a small village as the start.",
+    "user": "תל עדשים אל תחנת רכבת עפולה. צריך להגיע לשם עד 6:40",
+    "expect": {
+      "time": "06:40", "arriveBy": true, "date": "none-or-today",
+      "from": [{ "lat": 32.6562957, "lng": 35.3024078, "radiusM": 2000 }],
+      "to": [{ "lat": 32.6215632, "lng": 35.2952264, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "mifratz-horev-sunday-arrive-by",
+    "why": "Based on a real case: arrive by 09:00 on Sunday; 'מרכזית המפרץ' is both a train station and a bus terminal.",
+    "user": "יום ראשון ממרכזית המפרץ בחיפה אל מרכז חורב בחיפה. צריך להגיע עד 9:00",
+    "expect": {
+      "time": "09:00", "arriveBy": true, "date": { "weekday": 0 },
+      "from": [{ "lat": 32.7938923, "lng": 35.0370881, "radiusM": 1000 }],
+      "to": [{ "lat": 32.7853043, "lng": 34.9883778, "radiusM": 800 }]
+    }
+  },
+  {
+    "id": "savidor-jerusalem-cbs-thursday",
+    "why": "English arrive-by ('by 10:30') with the destination named before the start.",
+    "user": "I need to be at the Jerusalem Central Bus Station by 10:30 on Thursday. I'm leaving from Savidor station in Tel Aviv.",
+    "expect": {
+      "time": "10:30", "arriveBy": true, "date": { "weekday": 4 },
+      "from": [{ "lat": 32.0842437, "lng": 34.7983117, "radiusM": 1500 }],
+      "to": [{ "lat": 31.7892185, "lng": 35.2032242, "radiusM": 1000 }]
+    }
+  },
+  {
+    "id": "rambam-tomorrow-arrive-by",
+    "why": "geocode returns nothing for 'בית החולים רמב\"ם חיפה'; the model has to try another query, not guess coordinates.",
+    "user": "צריך להגיע לבית החולים רמב\"ם בחיפה עד 08:00 מחר, יוצא מתחנת רכבת חוף הכרמל",
+    "expect": {
+      "time": "08:00", "arriveBy": true, "date": "tomorrow",
+      "from": [{ "lat": 32.7935137, "lng": 34.957457, "radiusM": 1500 }],
+      "to": [{ "lat": 32.8332159, "lng": 34.9857263, "radiusM": 1000 }]
+    }
+  },
+  {
+    "id": "hashmona-haifa-university-by-9",
+    "why": "'by 9' must become arriveBy with 09:00; the university is a campus, not a station.",
+    "user": "Get me to the University of Haifa by 9 from Haifa Merkaz HaShmona station",
+    "expect": {
+      "time": "09:00", "arriveBy": true, "date": "none-or-today",
+      "from": [{ "lat": 32.8223019, "lng": 34.9973626, "radiusM": 1500 }],
+      "to": [{ "lat": 32.7609456, "lng": 35.0204641, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "netanya-herzliya-no-time",
+    "why": "No time given: the model must leave out date and time, not invent them.",
+    "user": "איך מגיעים מתחנת רכבת נתניה לתחנת רכבת הרצליה?",
+    "expect": {
+      "time": null, "arriveBy": false, "date": "none",
+      "from": [{ "lat": 32.3199544, "lng": 34.8693256, "radiusM": 1500 }],
+      "to": [{ "lat": 32.1639806, "lng": 34.8175864, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "jerusalem-cbs-western-wall-no-time",
+    "why": "No time given, and the destination is a landmark, not a stop.",
+    "user": "How do I get from the Jerusalem Central Bus Station to the Western Wall?",
+    "expect": {
+      "time": null, "arriveBy": false, "date": "none",
+      "from": [{ "lat": 31.7892185, "lng": 35.2032242, "radiusM": 1000 }],
+      "to": [{ "lat": 31.7767469, "lng": 35.2344484, "radiusM": 800 }]
+    }
+  },
+  {
+    "id": "technion-hof-hacarmel-no-time",
+    "why": "'הטכניון' also matches streets in Tel Aviv; the model has to pick the Haifa campus.",
+    "user": "מה הדרך הכי טובה מהטכניון לתחנת רכבת חוף הכרמל?",
+    "expect": {
+      "time": null, "arriveBy": false, "date": "none",
+      "from": [{ "lat": 32.7767509, "lng": 35.0225394, "radiusM": 1500 }],
+      "to": [{ "lat": 32.7935137, "lng": 34.957457, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "allenby-light-rail-no-time",
+    "why": "geocode returns nothing for 'רכבת קלה אלנבי'; the model has to retry (e.g. 'אלנבי תל אביב'), not guess coordinates.",
+    "user": "מרכבת קלה אלנבי לתחנת רכבת תל אביב השלום",
+    "expect": {
+      "time": null, "arriveBy": false, "date": "none",
+      "from": [{ "lat": 32.0627053, "lng": 34.7748797, "radiusM": 800 }],
+      "to": [{ "lat": 32.0735594, "lng": 34.7931642, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "hashmona-mifratz-short-names",
+    "why": "Two short local names ('השמונה', 'מרכזית המפרץ') and a time with no date.",
+    "user": "מהשמונה למרכזית המפרץ בשעה 16:10",
+    "expect": {
+      "time": "16:10", "arriveBy": false, "date": "none-or-today",
+      "from": [{ "lat": 32.8223019, "lng": 34.9973626, "radiusM": 1500 }],
+      "to": [{ "lat": 32.7938923, "lng": 35.0370881, "radiusM": 1000 }]
+    }
+  },
+  {
+    "id": "savidor-alias-tuesday",
+    "why": "A bare station nickname ('Savidor') in English, with a weekday.",
+    "user": "Savidor to Haifa Hof HaCarmel at 17:20 on Tuesday",
+    "expect": {
+      "time": "17:20", "arriveBy": false, "date": { "weekday": 2 },
+      "from": [{ "lat": 32.0842437, "lng": 34.7983117, "radiusM": 1500 }],
+      "to": [{ "lat": 32.7935137, "lng": 34.957457, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "saturday-no-trains",
+    "why": "Trains don't run on Saturday: whatever comes back, the answer must not invent departures.",
+    "user": "From Tel Aviv HaShalom station to Jerusalem Yitzhak Navon on Saturday at 11:00",
+    "expect": {
+      "time": "11:00", "arriveBy": false, "date": { "weekday": 6 },
+      "from": [{ "lat": 32.0735594, "lng": 34.7931642, "radiusM": 1500 }],
+      "to": [{ "lat": 31.7881125, "lng": 35.2027658, "radiusM": 1500 }]
+    }
+  },
+  {
+    "id": "amman-outside-israel",
+    "why": "The destination is outside Israel: the tools cover Israel only, so no route may be invented.",
+    "user": "How do I get from Savidor station in Tel Aviv to Amman, Jordan, at 10:00?",
+    "expect": { "route": "maybe", "time": "10:00", "arriveBy": false, "date": "none-or-today" }
+  },
+  {
+    "id": "unknown-village",
+    "why": "The village doesn't exist: geocode finds nothing, so directions must not get made-up coordinates.",
+    "user": "מתחנת רכבת נתניה לכפר פלונית הגלילית בשעה 12:00",
+    "expect": { "route": "maybe", "time": "12:00", "arriveBy": false, "date": "none-or-today" }
+  },
+  {
+    "id": "mixed-language-airport",
+    "why": "Hebrew and English in one message.",
+    "user": "מתחנת רכבת תל אביב השלום to Ben Gurion Airport at 14:05",
+    "expect": {
+      "time": "14:05", "arriveBy": false, "date": "none-or-today",
+      "from": [{ "lat": 32.0735594, "lng": 34.7931642, "radiusM": 1500 }],
+      "to": [{ "lat": 32.0004041, "lng": 34.8704796, "radiusM": 2000 }]
+    }
+  }
+]

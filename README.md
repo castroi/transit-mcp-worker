@@ -21,3 +21,18 @@ node --test
 ```
 
 Tests mock the upstream APIs; they check the MCP protocol handling and tool output.
+
+## Eval
+
+`eval/` measures whether a model, given only the two tool descriptions (no system prompt, no
+skill), uses the tools correctly: geocode before directions, coordinates taken from geocode, the
+user's time sent exactly, `arriveBy`, the date, the places, and no clock time in the answer that no
+tool returned. Cases are public places only (`eval/cases.json`); the checks are code (`eval/checks.js`).
+
+Run it from GitHub: Actions → "Transit tool eval" → Run workflow, with Venice model ids. It needs
+the `VENICE_API_KEY` repository secret and costs tokens on that key. Tool descriptions come from the
+checked-out code; the tools run on the live Worker. Locally:
+
+```
+VENICE_API_KEY=... node eval/run.mjs --model <id> --repeats 3
+```

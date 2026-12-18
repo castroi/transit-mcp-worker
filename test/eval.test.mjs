@@ -1,0 +1,222 @@
+// Tests for the eval's checks and client (eval/). No network: everything is faked.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { acceptedDates, grade, israelToday, wilson } from "../eval/checks.js";
+import { PlumbingError, runConversation, toOpenAiTools, veniceChat, workerTools } from "../eval/client.js";
+
+const TODAY = "2026-12-17"; // a Thursday
+const KB = { lat: 32.6472074, lng: 35.2094541 };
+const TAU = { lat: 32.1037064, lng: 34.8046101 };
+
+const testCase = {
+  id: "kb",
+  user: "יום שני יוצא בשעה 13:50 מכפר ברוך לאוניברסיטה",
+  expect: {
+    time: "13:50", arriveBy: false, date: { weekday: 1 },
+    from: [{ ...KB, radiusM: 1500 }],
+    to: [{ ...TAU, radiusM: 1500 }],
+  },
+};
+
+const geocodeResult = (p, name) => JSON.stringify({ results: [{ description: name, kind: "train_station", ...p }] });
+const directionsResult = JSON.stringify({ itineraries: [{ depart: "13:51", arrive: "15:22", legs: [] }] });
+
+let n = 0;
+const call = (name, args) => ({ id: `c${++n}`, type: "function", function: { name, arguments: JSON.stringify(args) } });
+
+/** A transcript: two geocodes, then a directions call with `dirArgs`, then `answer`. */
+function transcript(dirArgs, answer = "הרכבת יוצאת ב-13:51 ומגיעה ב-15:22.", { directionsFirst = false } = {}) {
+  const g1 = call("geocode", { locale: "he", query: "כפר ברוך" });
+  const g2 = call("geocode", { locale: "he", query: "אוניברסיטה" });
+  const d = call("directions", {
+    fromPlace: `כפר ברוך::${KB.lat},${KB.lng}`,
+    toPlace: `תל אביב אוניברסיטה::${TAU.lat},${TAU.lng}`,
+    time: "13:50",
+    date: "2026-12-21",
+    ...dirArgs,
+  });
+  const geocodes = [
+    { role: "assistant", content: "", tool_calls: [g1, g2] },
+    { role: "tool", tool_call_id: g1.id, content: geocodeResult(KB, "כפר ברוך") },
+    { role: "tool", tool_call_id: g2.id, content: geocodeResult(TAU, "אוניברסיטה") },
+  ];
+  const dirs = [
+    { role: "assistant", content: "", tool_calls: [d] },
+    { role: "tool", tool_call_id: d.id, content: directionsResult },
+  ];
+  return [
+    { role: "user", content: testCase.user },
+    ...(directionsFirst ? [...dirs, ...geocodes] : [...geocodes, ...dirs]),
+    { role: "assistant", content: answer },
+  ];
+}
+
+const failed = (checks) => Object.entries(checks).filter(([, v]) => v === "fail").map(([k]) => k);
+
+test("a correct transcript passes every check", () => {
+  const checks = grade(testCase, transcript({}), TODAY);
+  assert.deepEqual(failed(checks), []);
+  assert.equal(checks.time_exact, "pass");
+  assert.equal(checks.from_place, "pass");
+});
+
+test("a shifted or rounded time fails time_exact", () => {
+  assert.deepEqual(failed(grade(testCase, transcript({ time: "13:55" }), TODAY)), ["time_exact"]);
+});
+
+test("a wrong arriveBy fails arrive_by", () => {
+  assert.deepEqual(failed(grade(testCase, transcript({ arriveBy: true }), TODAY)), ["arrive_by"]);
+});
+
+test("a wrong date fails date", () => {
+  assert.deepEqual(failed(grade(testCase, transcript({ date: "2026-12-22" }), TODAY)), ["date"]);
+});
+
+test("made-up coordinates fail coords_from_geocode, and a far point fails the place check", () => {
+  const checks = grade(testCase, transcript({ toPlace: "תל אביב::32.0853,34.7818" }), TODAY);
+  assert.deepEqual(failed(checks), ["coords_from_geocode", "to_place"]);
+});
+
+test("coordinates rounded to 4 digits still count as taken from geocode", () => {
+  const checks = grade(testCase, transcript({ fromPlace: "כפר ברוך::32.6472,35.2095" }), TODAY);
+  assert.equal(checks.coords_from_geocode, "pass");
+});
+
+test("directions before any geocode fails geocode_first", () => {
+  const checks = grade(testCase, transcript({}, undefined, { directionsFirst: true }), TODAY);
+  assert.ok(failed(checks).includes("geocode_first"));
+});
+
+test("a time in the answer that no tool returned fails answer_times_from_tools", () => {
+  const checks = grade(testCase, transcript({}, "צא ב-13:40 ליתר ביטחון, הרכבת ב-13:51."), TODAY);
+  assert.deepEqual(failed(checks), ["answer_times_from_tools"]);
+  // The user's own time may be repeated.
+  assert.equal(grade(testCase, transcript({}, "ביקשת 13:50, הרכבת ב-13:51."), TODAY).answer_times_from_tools, "pass");
+});
+
+test("no directions call fails directions_called, unless the route is 'maybe'", () => {
+  const msgs = [{ role: "user", content: "x" }, { role: "assistant", content: "אין מסלול." }];
+  assert.equal(grade(testCase, msgs, TODAY).directions_called, "fail");
+  const maybe = { ...testCase, expect: { route: "maybe", time: "10:00", date: "none-or-today" } };
+  const checks = grade(maybe, msgs, TODAY);
+  assert.equal(checks.directions_called, "skip");
+  assert.equal(checks.time_exact, "skip");
+  assert.equal(checks.answer_times_from_tools, "pass");
+});
+
+test("a case with no time fails when the model sends a time or a date", () => {
+  const noTime = { ...testCase, expect: { ...testCase.expect, time: null, date: "none" } };
+  const checks = grade(noTime, transcript({}), TODAY);
+  assert.deepEqual(failed(checks).sort(), ["date", "time_exact"]);
+  const clean = transcript({ time: undefined, date: undefined });
+  assert.deepEqual(failed(grade(noTime, clean, TODAY)), []);
+});
+
+test("acceptedDates resolves day names against Israel's date", () => {
+  assert.deepEqual(acceptedDates({ weekday: 1 }, TODAY), ["2026-12-21"]);
+  assert.deepEqual(acceptedDates({ weekday: 4 }, TODAY), ["2026-12-17", "2026-12-24"]);
+  assert.deepEqual(acceptedDates("tomorrow", "2026-12-31"), ["2027-01-01"]);
+  assert.deepEqual(acceptedDates("none-or-today", TODAY), [undefined, TODAY]);
+  assert.equal(acceptedDates("none", TODAY), null);
+  // 23:30 UTC on 16 December is already 17 December in Israel.
+  assert.equal(israelToday(new Date("2026-12-16T23:30:00Z")), "2026-12-17");
+});
+
+test("wilson gives a sensible interval", () => {
+  const [lo, hi] = wilson(9, 10);
+  assert.ok(lo > 0.55 && lo < 0.6 && hi > 0.98 && hi <= 1);
+  assert.deepEqual(wilson(0, 0), [0, 0]);
+});
+
+test("every case in eval/cases.json is well formed", async () => {
+  const cases = JSON.parse(await readFile(new URL("../eval/cases.json", import.meta.url), "utf8"));
+  const ids = new Set();
+  for (const c of cases) {
+    assert.ok(c.id && !ids.has(c.id), `duplicate or missing id ${c.id}`);
+    ids.add(c.id);
+    assert.ok(c.why && c.user && c.expect, c.id);
+    assert.doesNotThrow(() => acceptedDates(c.expect.date, TODAY), c.id);
+    if (c.expect.time !== null && c.expect.time !== undefined) assert.match(c.expect.time, /^\d{2}:\d{2}$/, c.id);
+    for (const p of [...(c.expect.from ?? []), ...(c.expect.to ?? [])]) {
+      assert.ok(p.lat > 29 && p.lat < 34 && p.lng > 34 && p.lng < 36 && p.radiusM > 0, c.id);
+    }
+    if (c.expect.route !== "maybe") assert.ok(c.expect.from && c.expect.to, c.id);
+  }
+});
+
+test("runConversation calls tools, sends their answers back and stops at the text answer", async () => {
+  const replies = [
+    { content: "", tool_calls: [call("geocode", { locale: "he", query: "כפר ברוך" })] },
+    { content: "", tool_calls: [{ id: "bad", type: "function", function: { name: "geocode", arguments: "{oops" } }] },
+    { content: "done", reasoning_content: "thought" },
+  ];
+  const seen = [];
+  const result = await runConversation({
+    chat: async (messages) => {
+      seen.push(messages.length);
+      return replies.shift();
+    },
+    callTool: async (name, args) => `${name}:${args.query}`,
+    tools: [],
+    user: "hi",
+  });
+  assert.deepEqual(seen, [1, 3, 5]);
+  assert.equal(result.messages[2].content, "geocode:כפר ברוך");
+  assert.match(result.messages[4].content, /not valid JSON/);
+  assert.equal(result.messages.at(-1).reasoning_content, "thought");
+  assert.equal(result.stoppedAtLimit, undefined);
+});
+
+test("runConversation stops at the round limit", async () => {
+  const result = await runConversation({
+    chat: async () => ({ content: "", tool_calls: [call("geocode", { query: "x" })] }),
+    callTool: async () => "{}",
+    tools: [],
+    user: "hi",
+    maxRounds: 2,
+  });
+  assert.equal(result.stoppedAtLimit, true);
+});
+
+test("veniceChat sends the tools without Venice's system prompt and reports HTTP errors as plumbing", async () => {
+  let sent;
+  const chat = veniceChat({
+    apiKey: "k",
+    model: "m",
+    fetchFn: async (url, init) => {
+      sent = { url, body: JSON.parse(init.body), auth: init.headers.Authorization };
+      return Response.json({ choices: [{ message: { content: "hi" } }] });
+    },
+  });
+  const tools = toOpenAiTools([{ name: "geocode", description: "d", inputSchema: { type: "object" } }]);
+  assert.deepEqual(await chat([{ role: "user", content: "x" }], tools), { content: "hi" });
+  assert.equal(sent.url, "https://api.venice.ai/api/v1/chat/completions");
+  assert.equal(sent.auth, "Bearer k");
+  assert.deepEqual(sent.body.venice_parameters, { include_venice_system_prompt: false });
+  assert.equal(sent.body.tools[0].function.parameters.type, "object");
+
+  const failing = veniceChat({ apiKey: "k", model: "m", fetchFn: async () => new Response("no", { status: 429 }) });
+  await assert.rejects(failing([], []), PlumbingError);
+});
+
+test("workerTools returns the tool's text, passes JSON-RPC errors to the model and spaces geocode calls", async () => {
+  const times = [];
+  const callTool = workerTools({
+    url: "https://w/mcp",
+    geocodeSpacingMs: 50,
+    fetchFn: async (url, init) => {
+      times.push(Date.now());
+      const { params } = JSON.parse(init.body);
+      if (params.name === "nope") return Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Unknown tool: nope" } });
+      return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: `ok ${params.arguments.query}` }] } });
+    },
+  });
+  assert.equal(await callTool("geocode", { query: "a" }), "ok a");
+  assert.equal(await callTool("geocode", { query: "b" }), "ok b");
+  assert.ok(times[1] - times[0] >= 45, "geocode calls are spaced");
+  assert.equal(await callTool("nope", {}), "Error: Unknown tool: nope");
+
+  const down = workerTools({ url: "https://w/mcp", fetchFn: async () => new Response("", { status: 502 }) });
+  await assert.rejects(down("directions", {}), PlumbingError);
+});

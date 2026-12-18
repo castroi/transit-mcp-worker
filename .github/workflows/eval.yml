@@ -1,0 +1,57 @@
+# Transit tool eval: runs eval/cases.json through models on Venice, with tools on the live Worker.
+# Started by hand only (Actions -> "Transit tool eval" -> Run workflow). Costs tokens on the Venice key.
+name: Transit tool eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Venice model id(s), comma-separated"
+        required: true
+        type: string
+      repeats:
+        description: "Runs per case (1-10)"
+        required: true
+        default: "3"
+        type: string
+      cases:
+        description: "Case ids, comma-separated (empty = all)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transit-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Unit tests
+        run: node --test
+      - name: Run eval
+        env:
+          VENICE_API_KEY: ${{ secrets.VENICE_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          REPEATS: ${{ inputs.repeats }}
+          CASES: ${{ inputs.cases }}
+        run: node eval/run.mjs --model "$MODEL" --repeats "$REPEATS" --cases "$CASES"
+      - name: Keep transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: eval/out
+          retention-days: 14
+          if-no-files-found: ignore
