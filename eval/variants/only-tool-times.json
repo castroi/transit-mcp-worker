@@ -1,0 +1,8 @@
+{
+  "why": "GLM-5.3 Flash added times no tool returned (Shabbat end, border hours, 'be at the station by 08:05'): answer_times_from_tools 86%. Measured on that check; the others must not drop.",
+  "tools": {
+    "directions": {
+      "append": "When you answer, state only times (departures, arrivals, durations) that appear in these results; do not estimate, round or add other times."
+    }
+  }
+}

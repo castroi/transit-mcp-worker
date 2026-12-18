@@ -13,6 +13,24 @@ export const TOOL_LIMIT_TEXT = "Error: too many tool calls. Answer with what you
 /** Thrown for failures outside the model's control (HTTP errors, timeouts): reported apart from grades. */
 export class PlumbingError extends Error {}
 
+/**
+ * Applies a description variant (eval/variants/<name>.json) to the tools: for each tool named in
+ * `variant.tools`, `description` replaces its description and `append` adds text after it.
+ */
+export function applyVariant(tools, variant) {
+  const changes = variant?.tools ?? {};
+  for (const name of Object.keys(changes)) {
+    if (!tools.some((t) => t.function.name === name)) throw new Error(`variant names an unknown tool: ${name}`);
+  }
+  return tools.map((t) => {
+    const change = changes[t.function.name];
+    if (!change) return t;
+    const base = typeof change.description === "string" ? change.description : t.function.description;
+    const description = typeof change.append === "string" ? `${base} ${change.append}` : base;
+    return { ...t, function: { ...t.function, description } };
+  });
+}
+
 /** MCP tool definitions in the OpenAI `tools` format. */
 export function toOpenAiTools(mcpTools) {
   return mcpTools.map((t) => ({
@@ -43,9 +61,11 @@ export function veniceChat({ apiKey, model, baseUrl = VENICE_BASE_URL, fetchFn =
     }
     if (!res.ok) throw new PlumbingError(`chat HTTP ${res.status}`);
     const body = await res.json();
-    const message = body?.choices?.[0]?.message;
-    if (!message) throw new PlumbingError("chat answer has no message");
-    return message;
+    const choice = body?.choices?.[0];
+    if (!choice?.message) throw new PlumbingError("chat answer has no message");
+    // Why the reply ended ("stop", "tool_calls", "length" when max_tokens cut it), kept apart from
+    // the message: it is recorded, never sent back to the model.
+    return { ...choice.message, finishReason: choice.finish_reason };
   };
 }
 
@@ -93,17 +113,19 @@ export function workerTools({ url, fetchFn = fetch, geocodeSpacingMs = 1100 }) {
  */
 export async function runConversation({ chat, callTool, tools, user, maxRounds = 6 }) {
   const messages = [{ role: "user", content: user }];
+  const finishReasons = [];
   let callsMade = 0;
   for (let round = 0; round <= maxRounds; round++) {
     const reply = await chat(messages, tools);
+    finishReasons.push(reply.finishReason ?? null);
     const calls = Array.isArray(reply.tool_calls) ? reply.tool_calls : [];
     const assistant = { role: "assistant", content: reply.content ?? "" };
     if (calls.length > 0) assistant.tool_calls = calls;
     // Some thinking models want their reasoning sent back with the tool results.
     if (typeof reply.reasoning_content === "string") assistant.reasoning_content = reply.reasoning_content;
     messages.push(assistant);
-    if (calls.length === 0) return { messages, rounds: round };
-    if (round === maxRounds) return { messages, rounds: round, stoppedAtLimit: true };
+    if (calls.length === 0) return { messages, rounds: round, finishReasons };
+    if (round === maxRounds) return { messages, rounds: round, finishReasons, stoppedAtLimit: true };
     for (const [index, call] of calls.entries()) {
       // Every call gets an answer (the API requires one per call id); past a limit it is a refusal.
       if (index >= MAX_CALLS_PER_ROUND || callsMade >= MAX_CALLS_PER_CONVERSATION) {

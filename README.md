@@ -36,5 +36,8 @@ models, 10 repeats, 4000 output tokens per reply and 12 tool calls per conversat
 checked-out code; the tools run on the live Worker. Locally:
 
 ```
-VENICE_API_KEY=... node eval/run.mjs --model <id> --repeats 3
+VENICE_API_KEY=... node eval/run.mjs --model <id> --repeats 3 [--variant only-tool-times]
 ```
+
+To try a new tool description without deploying it, add `eval/variants/<name>.json` and choose it
+in the Run form; compare with a run without a variant on the same day.

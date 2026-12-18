@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { acceptedDates, failureDetails, grade, israelToday, plain, wilson } from "../eval/checks.js";
-import { MAX_OUTPUT_TOKENS, PlumbingError, TOOL_LIMIT_TEXT, runConversation, toOpenAiTools, veniceChat, workerTools } from "../eval/client.js";
+import { MAX_OUTPUT_TOKENS, PlumbingError, applyVariant, TOOL_LIMIT_TEXT, runConversation, toOpenAiTools, veniceChat, workerTools } from "../eval/client.js";
 
 const TODAY = "2026-12-17"; // a Thursday
 const KB = { lat: 32.6472074, lng: 35.2094541 };
@@ -190,7 +190,7 @@ test("veniceChat sends the tools without Venice's system prompt and reports HTTP
     },
   });
   const tools = toOpenAiTools([{ name: "geocode", description: "d", inputSchema: { type: "object" } }]);
-  assert.deepEqual(await chat([{ role: "user", content: "x" }], tools), { content: "hi" });
+  assert.deepEqual(await chat([{ role: "user", content: "x" }], tools), { content: "hi", finishReason: undefined });
   assert.equal(sent.url, "https://api.venice.ai/api/v1/chat/completions");
   assert.equal(sent.auth, "Bearer k");
   assert.deepEqual(sent.body.venice_parameters, { include_venice_system_prompt: false });
@@ -326,4 +326,50 @@ test("trip durations and the 12-hour twin of the user's time may appear in the a
     JSON.stringify({ itineraries: [{ depart: "13:51", arrive: "15:22", durationMin: 91 }] }, null, 2);
   assert.equal(grade(testCase, withDuration, TODAY).answer_times_from_tools, "pass");
   assert.equal(grade(testCase, transcript({}, "אם התכוונת לערב: 01:50, הרכבת ב-13:51."), TODAY).answer_times_from_tools, "pass");
+});
+
+test("the case's expected time counts as the user's own time", () => {
+  const by9 = { ...testCase, user: "to the university by 9 on Monday", expect: { ...testCase.expect, time: "09:00", arriveBy: true } };
+  const msgs = transcript({ time: "09:00", arriveBy: true }, "You'll be there by 9:00; the train leaves 13:51.");
+  assert.equal(grade(by9, msgs, TODAY).answer_times_from_tools, "pass");
+});
+
+test("runConversation records why each reply ended", async () => {
+  const replies = [{ content: "", tool_calls: [call("geocode", { query: "x" })], finishReason: "tool_calls" }, { content: "", finishReason: "length" }];
+  const result = await runConversation({ chat: async () => replies.shift(), callTool: async () => "{}", tools: [], user: "hi" });
+  assert.deepEqual(result.finishReasons, ["tool_calls", "length"]);
+  assert.equal(result.messages.some((m) => "finishReason" in m), false, "never sent back to the model");
+});
+
+test("applyVariant appends to or replaces a tool description and refuses unknown tools", () => {
+  const tools = toOpenAiTools([
+    { name: "geocode", description: "G.", inputSchema: {} },
+    { name: "directions", description: "D.", inputSchema: {} },
+  ]);
+  assert.deepEqual(applyVariant(tools, null), tools, "no variant changes nothing");
+  const appended = applyVariant(tools, { tools: { directions: { append: "Only tool times." } } });
+  assert.equal(appended[1].function.description, "D. Only tool times.");
+  assert.equal(appended[0].function.description, "G.");
+  assert.equal(tools[1].function.description, "D.", "the original tools are not changed");
+  const replaced = applyVariant(tools, { tools: { geocode: { description: "New." } } });
+  assert.equal(replaced[0].function.description, "New.");
+  assert.throws(() => applyVariant(tools, { tools: { nope: { append: "x" } } }), /unknown tool/);
+});
+
+test("every variant in eval/variants applies to the real tools", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const { default: worker } = await import("../src/index.js");
+  const listed = await worker.fetch(new Request("https://local/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  }));
+  const tools = toOpenAiTools((await listed.json()).result.tools);
+  const dir = new URL("../eval/variants/", import.meta.url);
+  for (const file of await readdir(dir)) {
+    assert.match(file, /^[a-z0-9-]{1,40}\.json$/, file);
+    const variant = JSON.parse(await readFile(new URL(file, dir), "utf8"));
+    assert.ok(variant.why, `${file} says why`);
+    assert.doesNotThrow(() => applyVariant(tools, variant), file);
+  }
 });
