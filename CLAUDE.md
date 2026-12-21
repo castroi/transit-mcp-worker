@@ -69,7 +69,8 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   are pinned to commit IDs. The summary lists, for each failed check, what the model sent or wrote
   (made plain: no markdown characters, short). Time, `arriveBy` and date are graded on the first
   directions call (later calls may explore other times). Answers may state tool times, trip
-  durations (`durationMin` as H:MM) and the user's own times (also as 12-hour twins). Cases with a
+  durations (`durationMin` as H:MM) and the user's own times (also as 12-hour twins). Answer times are read
+  with AM/PM ("8:36 PM" = 20:36, e.g. the `now` time). Cases with a
   date use weekdays, never "tomorrow" (it can land on Shabbat); run the eval Sunday to Thursday, the
   summary warns otherwise. Description variants (`eval/variants/<name>.json`, `append` or
   `description` per tool, with a `why`) are chosen in the Run form and change descriptions for that

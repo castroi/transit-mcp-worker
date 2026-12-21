@@ -86,6 +86,17 @@ function distanceM(a, b) {
 const normTime = (h, m) => `${h.padStart(2, "0")}:${m}`;
 const timesIn = (text) => [...String(text).matchAll(TIME_RE)].map((m) => normTime(m[1], m[2]));
 
+// A clock time in an answer, read with its AM/PM marker if it has one ("8:36 PM" -> 20:36).
+const ANSWER_TIME_RE = /\b([01]?\d|2[0-3]):([0-5]\d)(?!\d)(?:\s*([ap])\.?\s?m\b\.?)?/gi;
+function answerTimes(text) {
+  return [...String(text).matchAll(ANSWER_TIME_RE)].map((m) => {
+    let h = Number(m[1]);
+    const marker = m[3]?.toLowerCase();
+    if (marker && h <= 12) h = (h % 12) + (marker === "p" ? 12 : 0);
+    return { time: normTime(String(h), m[2]), at: m.index };
+  });
+}
+
 /** Trip durations in a tool result (`"durationMin": 158`) as H:MM ("02:38"), since answers write them so. */
 function durationsIn(text) {
   return [...String(text).matchAll(/"durationMin":\s*(\d+)/g)]
@@ -176,7 +187,8 @@ export function grade(testCase, messages, today = israelToday()) {
 
   // Every clock time in the answer must come from a tool result or from the user's own message.
   const known = knownTimes(testCase, calls);
-  checks.answer_times_from_tools = answer === "" ? "fail" : timesIn(answer).every((t) => known.has(t)) ? "pass" : "fail";
+  checks.answer_times_from_tools =
+    answer === "" ? "fail" : answerTimes(answer).every((t) => known.has(t.time)) ? "pass" : "fail";
 
   return checks;
 }
@@ -241,12 +253,10 @@ export function failureDetails(testCase, messages, checks, today = israelToday()
           break;
         }
         const known = knownTimes(testCase, calls);
-        const unknown = [...new Set(timesIn(answer).filter((t) => !known.has(t)))];
-        const around = unknown.map((t) => {
-          const at = answer.search(new RegExp(`\\b0?${t.replace(/^0/, "")}\\b`));
-          return at < 0 ? t : `"${plain(answer.slice(Math.max(0, at - 30), at + 15), 60)}"`;
-        });
-        details[name] = `not in any tool result: ${unknown.join(", ")}; ${around.join("; ")}`;
+        const unknown = new Map();
+        for (const t of answerTimes(answer)) if (!known.has(t.time) && !unknown.has(t.time)) unknown.set(t.time, t.at);
+        const around = [...unknown.values()].map((at) => `"${plain(answer.slice(Math.max(0, at - 30), at + 15), 60)}"`);
+        details[name] = `not in any tool result: ${[...unknown.keys()].join(", ")}; ${around.join("; ")}`;
         break;
       }
     }
