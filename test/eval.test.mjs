@@ -373,3 +373,24 @@ test("every variant in eval/variants applies to the real tools", async () => {
     assert.doesNotThrow(() => applyVariant(tools, variant), file);
   }
 });
+
+test("answer times are read with AM/PM", () => {
+  const withNow = (answer) => {
+    const msgs = transcript({}, answer);
+    msgs.find((m) => m.role === "tool" && m.content === directionsResult).content =
+      JSON.stringify({ now: "Monday 2026-12-21 20:36 (Asia/Jerusalem)", itineraries: [{ depart: "13:51", arrive: "15:22" }] }, null, 2);
+    return msgs;
+  };
+  // The reported case: the model wrote the tool's 20:36 as "8:36 PM".
+  for (const ok of ["It's Monday 8:36 PM, the train leaves 13:51.", "now 8:36pm", "now 8:36 p.m.", "1:51 PM train"]) {
+    assert.equal(grade(testCase, withNow(ok), TODAY).answer_times_from_tools, "pass", ok);
+  }
+  assert.equal(grade(testCase, withNow("now 8:36am"), TODAY).answer_times_from_tools, "fail", "no space before am");
+  const am = withNow("It's 8:36 AM.");
+  assert.equal(grade(testCase, am, TODAY).answer_times_from_tools, "fail");
+  const details = failureDetails(testCase, am, grade(testCase, am, TODAY), TODAY);
+  assert.equal(details.answer_times_from_tools, 'not in any tool result: 08:36; "It\'s 8:36 AM."');
+  // 12 AM is midnight, 12 PM is noon.
+  assert.match(failureDetails(testCase, withNow("at 12:10 AM"), grade(testCase, withNow("at 12:10 AM"), TODAY), TODAY).answer_times_from_tools, /00:10/);
+  assert.match(failureDetails(testCase, withNow("at 12:10 PM"), grade(testCase, withNow("at 12:10 PM"), TODAY), TODAY).answer_times_from_tools, /12:10/);
+});
