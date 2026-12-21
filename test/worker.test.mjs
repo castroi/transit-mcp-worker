@@ -369,3 +369,26 @@ test("directions date description names today's Israel date and weekday", async 
   assert.ok(desc.includes(`from today, which is ${_test.israelToday()} in Israel`), desc);
   assert.match(desc, /(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day \d{4}-\d{2}-\d{2}/);
 });
+
+test("next days list the six days after today in Israel, with weekdays", () => {
+  // Monday 21 Dec 2026 in Israel.
+  assert.equal(
+    _test.israelNextDays(new Date(Date.UTC(2026, 11, 21, 8, 0))),
+    "Tuesday 2026-12-22, Wednesday 2026-12-23, Thursday 2026-12-24, Friday 2026-12-25, " +
+      "Saturday 2026-12-26, Sunday 2026-12-27",
+  );
+  // 23:30 UTC on Thursday 31 Dec is Friday 1 Jan in Israel: starts on Saturday 2 Jan.
+  assert.match(_test.israelNextDays(new Date(Date.UTC(2026, 11, 31, 23, 30))), /^Saturday 2027-01-02, Sunday 2027-01-03,/);
+  // Across the end of summer time (Sunday 25 Oct 2026 in Israel), no day is skipped or repeated.
+  assert.equal(
+    _test.israelNextDays(new Date(Date.UTC(2026, 9, 23, 21, 30))),
+    "Sunday 2026-10-25, Monday 2026-10-26, Tuesday 2026-10-27, Wednesday 2026-10-28, " +
+      "Thursday 2026-10-29, Friday 2026-10-30",
+  );
+});
+
+test("directions date description lists the next days", async () => {
+  const r = await rpc("tools/list");
+  const desc = r.result.tools.find((t) => t.name === "directions").inputSchema.properties.date.description;
+  assert.ok(desc.endsWith(`Next days: ${_test.israelNextDays()}`), desc);
+});

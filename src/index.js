@@ -42,9 +42,23 @@ const israelWeekdayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekda
 function israelToday(now = new Date()) {
   return `${israelWeekdayFmt.format(now)} ${israelDateFmt.format(now)}`;
 }
+// The next 6 days after today, so models look up "on Thursday" instead of counting (the eval saw
+// "Thursday" sent as Friday's date even with today's weekday given). Days are counted on the
+// calendar date at noon UTC, so daylight-saving changes cannot skip or repeat a day.
+const utcWeekdayFmt = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" });
+function israelNextDays(now = new Date()) {
+  const [y, m, d] = israelDateFmt.format(now).split("-").map(Number);
+  const days = [];
+  for (let i = 1; i <= 6; i++) {
+    const day = new Date(Date.UTC(y, m - 1, d + i, 12));
+    days.push(`${utcWeekdayFmt.format(day)} ${day.toISOString().slice(0, 10)}`);
+  }
+  return days.join(", ");
+}
 
 function toolDefinitions() {
   const today = israelToday();
+  const nextDays = israelNextDays();
   const place = (what) => ({
     type: "string",
     pattern: PLACE_RE.source,
@@ -136,7 +150,7 @@ function toolDefinitions() {
           },
           date: {
             type: "string",
-            description: `Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08) dont use past dates only future dates from today, which is ${today} in Israel`,
+            description: `Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08) dont use past dates only future dates from today, which is ${today} in Israel. Next days: ${nextDays}`,
           },
           time: {
             type: "string",
@@ -711,6 +725,7 @@ export default {
 // Exposed for tests.
 export const _test = {
   geoMemory,
+  israelNextDays,
   israelToday,
   matchStations,
   setNominatimSpacing(ms) {
