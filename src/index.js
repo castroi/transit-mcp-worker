@@ -477,6 +477,26 @@ const hm = (ms) => (typeof ms === "number" ? timeFmt.format(new Date(ms)) : unde
 const localDateTime = (ms) =>
   typeof ms === "number" ? `${dateTimeFmt.format(new Date(ms))} (${TZ})` : undefined;
 const mins = (s) => (typeof s === "number" ? Math.round(s / 60) : undefined);
+// How far before now a requested time may be (a user asking at 17:15 for 17:10) before the result warns.
+const PAST_SLACK_MS = 10 * 60e3;
+
+/**
+ * The current Israel time for every result, and a warning when the requested date and time is
+ * already past: models have no clock, and one asked "in the next two hours" at 17:15 sent 15:15.
+ */
+function timeContext(date, time, now = Date.now()) {
+  const context = { now: `${israelWeekdayFmt.format(now)} ${dateTimeFmt.format(now)} (${TZ})` };
+  const t = /^(\d{1,2}):(\d{2})$/.exec(time ?? "");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date ?? "") && t) {
+    const requested = `${date} ${t[1].padStart(2, "0")}:${t[2]}`;
+    if (requested < dateTimeFmt.format(now - PAST_SLACK_MS)) {
+      context.warning =
+        `The requested time ${requested} is before now (${dateTimeFmt.format(now)} Israel time). ` +
+        "For trips from now, call again without date and time.";
+    }
+  }
+  return context;
+}
 
 async function directions(args) {
   const p = {
@@ -559,6 +579,7 @@ async function directions(args) {
     }));
 
   return {
+    ...timeContext(p.date, p.time),
     timezone: TZ,
     note: "Times are Israel local time.",
     from: p.fromPlace,
@@ -728,6 +749,7 @@ export const _test = {
   israelNextDays,
   israelToday,
   matchStations,
+  timeContext,
   setNominatimSpacing(ms) {
     nominatimSpacingMs = ms;
   },
