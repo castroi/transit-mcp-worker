@@ -392,3 +392,36 @@ test("directions date description lists the next days", async () => {
   const desc = r.result.tools.find((t) => t.name === "directions").inputSchema.properties.date.description;
   assert.ok(desc.endsWith(`Next days: ${_test.israelNextDays()}`), desc);
 });
+
+test("directions results carry the current Israel time and warn about a past requested time", () => {
+  // 15:15 UTC on Monday 21 Dec 2026 is 17:15 in Israel.
+  const now = Date.UTC(2026, 11, 21, 15, 15);
+  assert.deepEqual(_test.timeContext(undefined, undefined, now), { now: "Monday 2026-12-21 17:15 (Asia/Jerusalem)" });
+  // The reported case: asked at 17:15 for "the next two hours", the model sent 15:15.
+  const past = _test.timeContext("2026-12-21", "15:15", now);
+  assert.match(past.warning, /^The requested time 2026-12-21 15:15 is before now \(2026-12-21 17:15 Israel time\)/);
+  assert.match(_test.timeContext("2026-12-20", "9:00", now).warning, /2026-12-20 09:00/);
+  // Within 10 minutes, later today and other days: no warning.
+  assert.equal(_test.timeContext("2026-12-21", "17:06", now).warning, undefined);
+  assert.equal(_test.timeContext("2026-12-21", "18:00", now).warning, undefined);
+  assert.equal(_test.timeContext("2026-12-22", "06:00", now).warning, undefined);
+  // Odd formats are left to Bus Nearby, without a warning.
+  assert.equal(_test.timeContext("21/12/2026", "15:15", now).warning, undefined);
+  assert.equal(_test.timeContext("2026-12-21", "3pm", now).warning, undefined);
+});
+
+test("directions output starts with now, and warns for a past date", async () => {
+  const r = await rpc("tools/call", {
+    name: "directions",
+    arguments: { fromPlace: "A::32,34", toPlace: "B::31,35", date: "2020-01-01", time: "10:00" },
+  });
+  const out = JSON.parse(toolText(r));
+  assert.equal(Object.keys(out)[0], "now");
+  assert.match(out.now, /^(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(Asia\/Jerusalem\)$/);
+  assert.match(out.warning, /2020-01-01 10:00 is before now/);
+  const future = JSON.parse(toolText(await rpc("tools/call", {
+    name: "directions",
+    arguments: { fromPlace: "A::32,34", toPlace: "B::31,35", date: "2099-01-01", time: "10:00" },
+  })));
+  assert.equal(future.warning, undefined);
+});

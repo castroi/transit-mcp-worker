@@ -52,6 +52,10 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   Israel time, and the eval saw models send the wrong date for "on Monday". It also lists the next 6 days
   with weekdays ("Next days: Tuesday 2026-12-22, ..."): with only today given, the eval (21 Dec 2026) still saw
   "on Thursday" sent as Friday's date. Days are counted on the calendar date, so DST changes cannot skip one.
+- `directions` results start with `now` (current Israel weekday, date and time) and, when the requested
+  date and time is more than 10 minutes past, a `warning` telling the model to call again without them: a
+  model asked "in the next two hours" at 17:15 sent 15:15 (models have no clock; tool lists may be cached,
+  so the time can't go in a description).
 - `directions` description tells models to pass the user's time exactly: requesting 13:55 for a
   13:54 train made Bus Nearby return a route 30 minutes slower than requesting 13:50.
 - Tests: `node --test` (upstream APIs mocked). Add tests with every change.

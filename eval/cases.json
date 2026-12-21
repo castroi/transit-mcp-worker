@@ -282,6 +282,30 @@
     }
   },
   {
+    "id": "binyamina-hadera-next-hour",
+    "why": "A relative time (\"in the next hour\") with no clock time: the model must leave out date and time (now), not guess the current time.",
+    "user": "מתחנת רכבת בנימינה לתחנת רכבת חדרה מערב, בשעה הקרובה",
+    "expect": {
+      "time": null,
+      "arriveBy": false,
+      "date": "none",
+      "from": [
+        {
+          "lat": 32.5145534,
+          "lng": 34.9496293,
+          "radiusM": 1500
+        }
+      ],
+      "to": [
+        {
+          "lat": 32.4383796,
+          "lng": 34.899335,
+          "radiusM": 1500
+        }
+      ]
+    }
+  },
+  {
     "id": "jerusalem-cbs-western-wall-no-time",
     "why": "No time given, and the destination is a landmark, not a stop.",
     "user": "How do I get from the Jerusalem Central Bus Station to the Western Wall?",
