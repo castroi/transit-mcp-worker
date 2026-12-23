@@ -35,30 +35,12 @@ const OPTIMIZE_MODES = ["QUICK", "SAFE", "FLAT", "GREENWAYS", "TRIANGLE"];
 
 // ---------------------------------------------------------------- tools ----
 
-// The date in Israel, not UTC: between 00:00 and 02:00/03:00 Israel time UTC is still yesterday.
-// The weekday is given too, because models map "on Monday" to a date wrongly without it.
-const israelDateFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 const israelWeekdayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "long" });
-function israelToday(now = new Date()) {
-  return `${israelWeekdayFmt.format(now)} ${israelDateFmt.format(now)}`;
-}
-// The next 6 days after today, so models look up "on Thursday" instead of counting (the eval saw
-// "Thursday" sent as Friday's date even with today's weekday given). Days are counted on the
-// calendar date at noon UTC, so daylight-saving changes cannot skip or repeat a day.
-const utcWeekdayFmt = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" });
-function israelNextDays(now = new Date()) {
-  const [y, m, d] = israelDateFmt.format(now).split("-").map(Number);
-  const days = [];
-  for (let i = 1; i <= 6; i++) {
-    const day = new Date(Date.UTC(y, m - 1, d + i, 12));
-    days.push(`${utcWeekdayFmt.format(day)} ${day.toISOString().slice(0, 10)}`);
-  }
-  return days.join(", ");
-}
 
+// The same text on every call: clients keep this list (kid-llm until a parent loads it again), so a
+// date in it goes stale, and a client that watches for changed tools would see one every day.
+// Clients give the model today's date themselves; results carry `now`.
 function toolDefinitions() {
-  const today = israelToday();
-  const nextDays = israelNextDays();
   const place = (what) => ({
     type: "string",
     pattern: PLACE_RE.source,
@@ -150,7 +132,7 @@ function toolDefinitions() {
           },
           date: {
             type: "string",
-            description: `Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08) dont use past dates only future dates from today, which is ${today} in Israel. Next days: ${nextDays}`,
+            description: "Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08): today or later, by the date in Israel",
           },
           time: {
             type: "string",
@@ -746,8 +728,6 @@ export default {
 // Exposed for tests.
 export const _test = {
   geoMemory,
-  israelNextDays,
-  israelToday,
   matchStations,
   timeContext,
   setNominatimSpacing(ms) {

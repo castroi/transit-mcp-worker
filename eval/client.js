@@ -108,11 +108,11 @@ export function workerTools({ url, fetchFn = fetch, geocodeSpacingMs = 1100 }) {
 }
 
 /**
- * Runs one conversation: the user's message, then tool rounds until the model answers in text
+ * Runs one conversation: the `system` text if any, the user's message, then tool rounds until the model answers in text
  * or `maxRounds` is reached. Returns every message, in the OpenAI format.
  */
-export async function runConversation({ chat, callTool, tools, user, maxRounds = 6 }) {
-  const messages = [{ role: "user", content: user }];
+export async function runConversation({ chat, callTool, tools, user, system = "", maxRounds = 6 }) {
+  const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: user }];
   const finishReasons = [];
   let callsMade = 0;
   for (let round = 0; round <= maxRounds; round++) {

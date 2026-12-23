@@ -20,6 +20,17 @@ function addDays(ymd, days) {
 
 const weekdayOf = (ymd) => new Date(`${ymd}T12:00:00Z`).getUTCDay();
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/**
+ * The date as a client tells it to the model (kid-llm sends today and the next 6 days with every
+ * call). Tool descriptions carry no date, and a model has no clock.
+ */
+export function dateLine(today) {
+  const named = (days) => `${WEEKDAYS[weekdayOf(addDays(today, days))]} ${addDays(today, days)}`;
+  return `Today is ${named(0)}, Israel time. Next days: ${[1, 2, 3, 4, 5, 6].map(named).join(", ")}.`;
+}
+
 /** The dates a `date` expectation accepts; null means the call must carry no date. */
 export function acceptedDates(expectDate, today) {
   if (expectDate === "none") return null;

@@ -47,11 +47,11 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   Nominatim from matching); "תחנה מרכזית", "bus station" and "רכבת קלה" are kept (part of names).
 - Bus Nearby's own `/geocode` (station database) is behind an anti-bot challenge and refuses
   server-side requests, so it cannot be used.
-- `directions` `date` description gives today's Israel date with its weekday ("Friday 2026-12-18"), computed
-  per `tools/list` in `Asia/Jerusalem`. It was a UTC date without a weekday: wrong between 00:00 and 02:00/03:00
-  Israel time, and the eval saw models send the wrong date for "on Monday". It also lists the next 6 days
-  with weekdays ("Next days: Tuesday 2026-12-22, ..."): with only today given, the eval (21 Dec 2026) still saw
-  "on Thursday" sent as Friday's date. Days are counted on the calendar date, so DST changes cannot skip one.
+- The tool list never holds a date: it is the same text on every call. The `date` description used to give
+  today and the next 6 days, but clients keep the list (kid-llm until a parent loads it again), so the date
+  went stale, and kid-llm, which turns off a tool whose definition changed, would do so every day. The client
+  gives the model the date (kid-llm sends today and the next 6 days with weekdays: with only today, the eval
+  of 21 Dec 2026 saw "on Thursday" sent as Friday's date).
 - `directions` results start with `now` (current Israel weekday, date and time) and, when the requested
   date and time is more than 10 minutes past, a `warning` telling the model to call again without them: a
   model asked "in the next two hours" at 17:15 sent 15:15 (models have no clock; tool lists may be cached,
@@ -60,8 +60,8 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   13:54 train made Bus Nearby return a route 30 minutes slower than requesting 13:50.
 - Tests: `node --test` (upstream APIs mocked). Add tests with every change.
 - Eval (`eval/`): cases (public places only, never a user's real chat), code checks, and a plain
-  OpenAI-compatible client for Venice (`include_venice_system_prompt: false`, no system prompt, no
-  skill). Tool descriptions come from the checkout; tools run on the live Worker (GitHub Actions
+  OpenAI-compatible client for Venice (`include_venice_system_prompt: false`, no
+  skill; the only system text is the date line, `dateLine` in `eval/checks.js`, as a client sends it). Tool descriptions come from the checkout; tools run on the live Worker (GitHub Actions
   can't reach Bus Nearby directly). Started by hand from Actions (`eval.yml`). The `VENICE_API_KEY`
   secret lives in the `eval` environment (main only, owner approval), so code on another branch
   can't read it. Spending limits: max 3 models per run, 1-10 repeats, 4000 output tokens per reply,
