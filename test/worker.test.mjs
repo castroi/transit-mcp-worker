@@ -394,3 +394,62 @@ test("directions output starts with now, and warns for a past date", async () =>
   })));
   assert.equal(future.warning, undefined);
 });
+
+const direct = async (extra = {}) => {
+  const r = await rpc("tools/call", { name: "directions", arguments: { fromPlace: "A::32,34", toPlace: "B::31,35", ...extra } });
+  return { isError: r.result.isError === true, text: toolText(r), sent: calls.length ? new URL(calls.at(-1).url).searchParams : undefined };
+};
+
+test("directions sends a clear time as HH:MM: Bus Nearby takes one it can't read as now", async () => {
+  for (const [given, sent] of [["15:00", "15:00"], ["9:05", "09:05"], ["15:00:00", "15:00"], ["3pm", "15:00"], ["3:30 PM", "15:30"], ["12am", "00:00"], ["12:15 pm", "12:15"]]) {
+    assert.equal((await direct({ date: "2099-01-01", time: given })).sent.get("time"), sent, given);
+  }
+});
+
+test("directions refuses what it can't pass on safely, before calling Bus Nearby", async () => {
+  const bad = [
+    ...["15", "24:00", "10:60", "13pm", "0am", "noon", "15:00 or 16:00"].map((time) => ({ date: "2099-01-01", time })),
+    ...["24/12/2099", "12-24-2099", "2099-02-30", "2099-1-1", "tomorrow"].map((date) => ({ date, time: "10:00" })),
+    { fromPlace: "A".repeat(400) + "::32,34" },
+    { fromPlace: "1".repeat(20000) },
+    { toPlace: "B::999,34" },
+    { toPlace: "B::32,-181" },
+    { mode: "WALK;DROP" },
+    { mode: "A".repeat(201) },
+    { maxWalkDistance: "-1" },
+    { maxWalkDistance: "far" },
+  ];
+  for (const args of bad) assert.equal((await direct(args)).isError, true, JSON.stringify(args).slice(0, 80));
+  assert.equal(calls.length, 0);
+});
+
+test("directions brings the number of routes and the walk into its limits, and modes into upper case", async () => {
+  const wild = (await direct({ numItineraries: 1e9, maxWalkDistance: "9999999", mode: "bus, walk" })).sent;
+  assert.deepEqual([wild.get("numItineraries"), wild.get("maxWalkDistance"), wild.get("mode")], ["10", "10000", "BUS,WALK"]);
+  assert.equal((await direct({ numItineraries: -4 })).sent.get("numItineraries"), "1");
+  const usual = (await direct({ numItineraries: 5, maxWalkDistance: "500" })).sent;
+  assert.deepEqual([usual.get("numItineraries"), usual.get("maxWalkDistance"), usual.get("mode")], ["5", "500", "WALK,TRANSIT"]);
+  // The longest name geocode gives still fits.
+  assert.equal((await direct({ fromPlace: "א".repeat(300) + "::32.1234567,34.1234567" })).isError, false);
+});
+
+test("names from Bus Nearby are cut and cleaned, and there are no more routes and legs than the limits", async () => {
+  const leg = { mode: "BUS", from: { name: "x".repeat(5000), stopCode: 17046 }, to: { name: "תל\u200b אביב\nשורה" }, headsign: "\u202eevil", routeShortName: "480" };
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: Array(50).fill({ endTime: 1, legs: Array(100).fill(leg) }) } });
+  const out = JSON.parse((await direct()).text);
+  assert.equal(out.count, 10);
+  assert.equal(out.itineraries[0].legs.length, 30);
+  const { from, to, headsign, line, fromStopCode } = out.itineraries[0].legs[0];
+  assert.deepEqual([from.length, to, headsign, line, fromStopCode], [200, "תל אביב שורה", "evil", "480", 17046]);
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: "none" } });
+  assert.equal(JSON.parse((await direct()).text).count, 0);
+});
+
+test("a request that is too large, and too many directions in one batch, are refused", async () => {
+  const large = await post({ jsonrpc: "2.0", id: 1, method: "ping", params: { x: "x".repeat(40000) } });
+  assert.equal(large.status, 413);
+  const dir = (id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "directions", arguments: { fromPlace: "A::32,34", toPlace: "B::31,35" } } });
+  assert.equal((await post([1, 2, 3, 4, 5].map(dir))).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await post([1, 2, 3, 4].map(dir))).status, 200);
+});

@@ -20,7 +20,8 @@ Connected to Cloudflare Workers Builds: every push to `main` runs `npx wrangler 
 node --test
 ```
 
-Tests mock the upstream APIs; they check the MCP protocol handling and tool output.
+Tests mock the upstream APIs; they check the MCP protocol handling and tool output. GitHub runs them on
+every pull request and on `main`.
 
 ## Eval
 
