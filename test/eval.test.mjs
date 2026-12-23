@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { acceptedDates, failureDetails, grade, israelToday, plain, wilson } from "../eval/checks.js";
+import { acceptedDates, dateLine, failureDetails, grade, israelToday, plain, wilson } from "../eval/checks.js";
 import { MAX_OUTPUT_TOKENS, PlumbingError, applyVariant, TOOL_LIMIT_TEXT, runConversation, toOpenAiTools, veniceChat, workerTools } from "../eval/client.js";
 
 const TODAY = "2026-12-17"; // a Thursday
@@ -166,6 +166,18 @@ test("runConversation calls tools, sends their answers back and stops at the tex
   assert.match(result.messages[4].content, /not valid JSON/);
   assert.equal(result.messages.at(-1).reasoning_content, "thought");
   assert.equal(result.stoppedAtLimit, undefined);
+});
+
+test("the date line gives today and the next six days, and goes to the model first", async () => {
+  assert.equal(
+    dateLine("2026-12-28"),
+    "Today is Monday, 28 December 2026 (day 28, month 12, year 2026), Israel time. Next days: Tuesday 2026-12-29, Wednesday 2026-12-30, " +
+      "Thursday 2026-12-31, Friday 2027-01-01, Saturday 2027-01-02, Sunday 2027-01-03. " +
+      "Work out relative dates such as yesterday and tomorrow from this date, not from a date that appears anywhere else.",
+  );
+  const { messages } = await runConversation({ chat: async () => ({ content: "done" }), callTool: async () => "", tools: [], user: "hi", system: dateLine(TODAY) });
+  assert.deepEqual(messages.map((m) => m.role), ["system", "user", "assistant"]);
+  assert.equal(messages[0].content, dateLine(TODAY));
 });
 
 test("runConversation stops at the round limit", async () => {

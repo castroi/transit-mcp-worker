@@ -7,7 +7,7 @@
 import { readFile, mkdir, writeFile, appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import worker from "../src/index.js";
-import { failureDetails, grade, israelToday, wilson } from "./checks.js";
+import { dateLine, failureDetails, grade, israelToday, wilson } from "./checks.js";
 import { PlumbingError, applyVariant, runConversation, toOpenAiTools, veniceChat, workerTools } from "./client.js";
 
 const { values: opts } = parseArgs({
@@ -83,7 +83,7 @@ for (const model of models) {
       const row = { model, case: testCase.id, run };
       let transcript;
       try {
-        transcript = await runConversation({ chat, callTool, tools, user: testCase.user });
+        transcript = await runConversation({ chat, callTool, tools, user: testCase.user, system: dateLine(today) });
         row.checks = grade(testCase, transcript.messages, today);
         row.details = failureDetails(testCase, transcript.messages, row.checks, today);
         if (transcript.stoppedAtLimit) row.stoppedAtLimit = true;

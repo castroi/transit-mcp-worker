@@ -39,7 +39,7 @@ export function toOpenAiTools(mcpTools) {
   }));
 }
 
-/** One chat completion. Venice's own system prompt is turned off, so the model sees only the tools. */
+/** One chat completion. Venice's own system prompt is turned off, so the model sees only the messages (the date line first) and the tools. */
 export function veniceChat({ apiKey, model, baseUrl = VENICE_BASE_URL, fetchFn = fetch }) {
   return async (messages, tools) => {
     let res;
@@ -108,11 +108,11 @@ export function workerTools({ url, fetchFn = fetch, geocodeSpacingMs = 1100 }) {
 }
 
 /**
- * Runs one conversation: the user's message, then tool rounds until the model answers in text
+ * Runs one conversation: the `system` text if any, the user's message, then tool rounds until the model answers in text
  * or `maxRounds` is reached. Returns every message, in the OpenAI format.
  */
-export async function runConversation({ chat, callTool, tools, user, maxRounds = 6 }) {
-  const messages = [{ role: "user", content: user }];
+export async function runConversation({ chat, callTool, tools, user, system = "", maxRounds = 6 }) {
+  const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: user }];
   const finishReasons = [];
   let callsMade = 0;
   for (let round = 0; round <= maxRounds; round++) {

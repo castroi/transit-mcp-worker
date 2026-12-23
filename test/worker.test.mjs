@@ -355,42 +355,11 @@ test("directions description tells models to keep the user's time", async () => 
   assert.match(d, /exactly as they said/);
 });
 
-test("today in the description is the Israel date with its weekday, not UTC", () => {
-  // 23:30 UTC on Thursday 17 Dec 2026 is 01:30 on Friday 18 Dec in Israel.
-  assert.equal(_test.israelToday(new Date(Date.UTC(2026, 11, 17, 23, 30))), "Friday 2026-12-18");
-  // Summer time (UTC+3): 21:30 UTC on Sunday 12 Jul 2026 is 00:30 on Monday 13 Jul.
-  assert.equal(_test.israelToday(new Date(Date.UTC(2026, 6, 12, 21, 30))), "Monday 2026-07-13");
-  assert.equal(_test.israelToday(new Date(Date.UTC(2026, 11, 17, 12, 0))), "Thursday 2026-12-17");
-});
-
-test("directions date description names today's Israel date and weekday", async () => {
-  const r = await rpc("tools/list");
-  const desc = r.result.tools.find((t) => t.name === "directions").inputSchema.properties.date.description;
-  assert.ok(desc.includes(`from today, which is ${_test.israelToday()} in Israel`), desc);
-  assert.match(desc, /(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day \d{4}-\d{2}-\d{2}/);
-});
-
-test("next days list the six days after today in Israel, with weekdays", () => {
-  // Monday 21 Dec 2026 in Israel.
-  assert.equal(
-    _test.israelNextDays(new Date(Date.UTC(2026, 11, 21, 8, 0))),
-    "Tuesday 2026-12-22, Wednesday 2026-12-23, Thursday 2026-12-24, Friday 2026-12-25, " +
-      "Saturday 2026-12-26, Sunday 2026-12-27",
-  );
-  // 23:30 UTC on Thursday 31 Dec is Friday 1 Jan in Israel: starts on Saturday 2 Jan.
-  assert.match(_test.israelNextDays(new Date(Date.UTC(2026, 11, 31, 23, 30))), /^Saturday 2027-01-02, Sunday 2027-01-03,/);
-  // Across the end of summer time (Sunday 25 Oct 2026 in Israel), no day is skipped or repeated.
-  assert.equal(
-    _test.israelNextDays(new Date(Date.UTC(2026, 9, 23, 21, 30))),
-    "Sunday 2026-10-25, Monday 2026-10-26, Tuesday 2026-10-27, Wednesday 2026-10-28, " +
-      "Thursday 2026-10-29, Friday 2026-10-30",
-  );
-});
-
-test("directions date description lists the next days", async () => {
-  const r = await rpc("tools/list");
-  const desc = r.result.tools.find((t) => t.name === "directions").inputSchema.properties.date.description;
-  assert.ok(desc.endsWith(`Next days: ${_test.israelNextDays()}`), desc);
+test("the tool list is the same on every day and at every hour: clients keep it, and watch it for changes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 17, 12, 0) });
+  const before = await rpc("tools/list");
+  t.mock.timers.setTime(Date.UTC(2027, 0, 5, 21, 37));
+  assert.deepEqual((await rpc("tools/list")).result, before.result);
 });
 
 test("directions results carry the current Israel time and warn about a past requested time", () => {
