@@ -22,13 +22,20 @@ const weekdayOf = (ymd) => new Date(`${ymd}T12:00:00Z`).getUTCDay();
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
 /**
- * The date as a client tells it to the model (kid-llm sends today and the next 6 days with every
- * call). Tool descriptions carry no date, and a model has no clock.
+ * The date as kid-llm tells it to the model with every call, word for word (`dateLineFor` in its
+ * src/ai/baseline.ts). Tool descriptions carry no date, and a model has no clock.
  */
 export function dateLine(today) {
   const named = (days) => `${WEEKDAYS[weekdayOf(addDays(today, days))]} ${addDays(today, days)}`;
-  return `Today is ${named(0)}, Israel time. Next days: ${[1, 2, 3, 4, 5, 6].map(named).join(", ")}.`;
+  const [year, month, day] = today.split("-").map(Number);
+  return (
+    `Today is ${WEEKDAYS[weekdayOf(today)]}, ${day} ${MONTHS[month - 1]} ${year} (day ${day}, month ${month}, year ${year}), Israel time. ` +
+    `Next days: ${[1, 2, 3, 4, 5, 6].map(named).join(", ")}. ` +
+    "Work out relative dates such as yesterday and tomorrow from this date, not from a date that appears anywhere else."
+  );
 }
 
 /** The dates a `date` expectation accepts; null means the call must carry no date. */

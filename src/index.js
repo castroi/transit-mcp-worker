@@ -132,7 +132,7 @@ function toolDefinitions() {
           },
           date: {
             type: "string",
-            description: "Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08): today or later, by the date in Israel",
+            description: "Date for the trip (optional) in this format YYYY-MM-DD (e.g., 2025-06-08): today or later, by the date in Israel. If you do not know today's date, take it from 'now' in a directions result",
           },
           time: {
             type: "string",
@@ -474,7 +474,7 @@ function timeContext(date, time, now = Date.now()) {
     if (requested < dateTimeFmt.format(now - PAST_SLACK_MS)) {
       context.warning =
         `The requested time ${requested} is before now (${dateTimeFmt.format(now)} Israel time). ` +
-        "For trips from now, call again without date and time.";
+        "For a trip from now, call again without date and time; for another day, work out its date from 'now'.";
     }
   }
   return context;

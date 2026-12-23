@@ -61,7 +61,7 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
 - Tests: `node --test` (upstream APIs mocked). Add tests with every change.
 - Eval (`eval/`): cases (public places only, never a user's real chat), code checks, and a plain
   OpenAI-compatible client for Venice (`include_venice_system_prompt: false`, no
-  skill; the only system text is the date line, `dateLine` in `eval/checks.js`, as a client sends it). Tool descriptions come from the checkout; tools run on the live Worker (GitHub Actions
+  skill; the only system text is the date line, `dateLine` in `eval/checks.js`, word for word as kid-llm sends it). Tool descriptions come from the checkout; tools run on the live Worker (GitHub Actions
   can't reach Bus Nearby directly). Started by hand from Actions (`eval.yml`). The `VENICE_API_KEY`
   secret lives in the `eval` environment (main only, owner approval), so code on another branch
   can't read it. Spending limits: max 3 models per run, 1-10 repeats, 4000 output tokens per reply,

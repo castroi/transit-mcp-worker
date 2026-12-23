@@ -39,7 +39,7 @@ export function toOpenAiTools(mcpTools) {
   }));
 }
 
-/** One chat completion. Venice's own system prompt is turned off, so the model sees only the tools. */
+/** One chat completion. Venice's own system prompt is turned off, so the model sees only the messages (the date line first) and the tools. */
 export function veniceChat({ apiKey, model, baseUrl = VENICE_BASE_URL, fetchFn = fetch }) {
   return async (messages, tools) => {
     let res;

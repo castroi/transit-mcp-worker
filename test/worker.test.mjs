@@ -355,10 +355,10 @@ test("directions description tells models to keep the user's time", async () => 
   assert.match(d, /exactly as they said/);
 });
 
-test("the tool list is the same on every day: clients keep it, and watch it for changes", async (t) => {
+test("the tool list is the same on every day and at every hour: clients keep it, and watch it for changes", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 17, 12, 0) });
   const before = await rpc("tools/list");
-  t.mock.timers.setTime(Date.UTC(2027, 0, 5, 12, 0));
+  t.mock.timers.setTime(Date.UTC(2027, 0, 5, 21, 37));
   assert.deepEqual((await rpc("tools/list")).result, before.result);
 });
 

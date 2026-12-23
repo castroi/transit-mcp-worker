@@ -171,8 +171,9 @@ test("runConversation calls tools, sends their answers back and stops at the tex
 test("the date line gives today and the next six days, and goes to the model first", async () => {
   assert.equal(
     dateLine("2026-12-28"),
-    "Today is Monday 2026-12-28, Israel time. Next days: Tuesday 2026-12-29, Wednesday 2026-12-30, " +
-      "Thursday 2026-12-31, Friday 2027-01-01, Saturday 2027-01-02, Sunday 2027-01-03.",
+    "Today is Monday, 28 December 2026 (day 28, month 12, year 2026), Israel time. Next days: Tuesday 2026-12-29, Wednesday 2026-12-30, " +
+      "Thursday 2026-12-31, Friday 2027-01-01, Saturday 2027-01-02, Sunday 2027-01-03. " +
+      "Work out relative dates such as yesterday and tomorrow from this date, not from a date that appears anywhere else.",
   );
   const { messages } = await runConversation({ chat: async () => ({ content: "done" }), callTool: async () => "", tools: [], user: "hi", system: dateLine(TODAY) });
   assert.deepEqual(messages.map((m) => m.role), ["system", "user", "assistant"]);
