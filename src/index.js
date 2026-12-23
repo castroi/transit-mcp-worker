@@ -193,7 +193,7 @@ const MAX_QUERY_CHARS = 200;
 const GEOCODE_TTL = 86400; // 1 day
 const GEOCODE_EMPTY_TTL = 3600; // "no results": 1 hour
 const GEOCODE_CACHE_NAME = "geocode-v3";
-const GEOCODE_KEY_VERSION = "geo3"; // bump when the Nominatim request changes
+const GEOCODE_KEY_VERSION = "geo4"; // bump when the Nominatim request or the stored results change
 let nominatimSpacingMs = 1100;
 const MEMORY_MAX = 500;
 
@@ -359,12 +359,13 @@ function toResults(rows) {
       const lng = parseFloat(r.lon);
       const id = r.place_id !== undefined ? String(r.place_id).slice(0, 50) : "";
       // Same name at (almost) the same point is one place, even with two OSM ids.
-      const dup = `${r.display_name}|${lat.toFixed(3)}|${lng.toFixed(3)}`;
+      const description = nameOf(r.display_name, 300);
+      const dup = `${description}|${lat.toFixed(3)}|${lng.toFixed(3)}`;
       if ((id && seen.has(id)) || seen.has(dup)) return;
       seen.add(id);
       seen.add(dup);
       out.push({
-        description: nameOf(r.display_name, 300),
+        description,
         kind: KIND[rank],
         lat,
         lng,
@@ -565,6 +566,10 @@ const nameOf = (v, max = MAX_TEXT_CHARS) =>
 
 const isObject = (v) => typeof v === "object" && v !== null;
 
+const isRoute = (it) =>
+  isObject(it) && isTime(it.startTime) && isTime(it.endTime) &&
+  Array.isArray(it.legs) && it.legs.length > 0 && it.legs.length <= MAX_LEGS && it.legs.every(isObject);
+
 async function directions(given) {
   // Models fill an optional argument they don't need with null or "": that is not given.
   const args = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null && v !== ""));
@@ -612,9 +617,10 @@ async function directions(given) {
     throw new Error(`Directions API error: ${res.status}`);
   }
   const data = await res.json();
-  const found = data?.plan?.itineraries;
-  // A broken route or leg is left out, so the good ones still answer.
-  const itineraries = Array.isArray(found) ? found.filter(isObject) : [];
+  const found = Array.isArray(data?.plan?.itineraries) ? data.plan.itineraries : [];
+  // A route with anything broken is left out whole: with a leg missing it would look like a real one.
+  const itineraries = found.filter(isRoute);
+  if (found.length > 0 && itineraries.length === 0) throw new Error("Directions API returned an unexpected format.");
 
   const compact = itineraries
     .slice()
@@ -628,7 +634,7 @@ async function directions(given) {
       durationMin: mins(it.duration),
       transfers: typeof it.transfers === "number" ? it.transfers : undefined,
       walkMeters: Math.round(it.walkDistance ?? 0),
-      legs: (Array.isArray(it.legs) ? it.legs : []).filter(isObject).slice(0, MAX_LEGS).map((leg) => {
+      legs: it.legs.map((leg) => {
         const base = {
           mode: nameOf(leg.mode),
           depart: hm(leg.startTime),

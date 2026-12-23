@@ -446,16 +446,21 @@ test("directions brings the number of routes and the walk into its limits, and m
 
 test("names from Bus Nearby are cut and cleaned, and there are no more routes and legs than the limits", async () => {
   const leg = { mode: "BUS", from: { name: "x".repeat(5000), stopCode: 17046 }, to: { name: "תל\u200b אביב\n\u2028שורה" }, headsign: "\u202eevil", routeShortName: "480" };
-  globalThis.fetch = async () => Response.json({ plan: { itineraries: Array(50).fill({ endTime: 1, legs: Array(100).fill(leg) }) } });
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: Array(50).fill({ startTime: 0, endTime: 1, legs: Array(30).fill(leg) }) } });
   const out = JSON.parse((await direct()).text);
   assert.equal(out.count, 10);
   assert.equal(out.itineraries[0].legs.length, 30);
   const { from, to, headsign, line, fromStopCode } = out.itineraries[0].legs[0];
   assert.deepEqual([from.length, to, headsign, line, fromStopCode], [200, "תל אביב שורה", "evil", "480", 17046]);
-  // Broken parts are left out, and the good route still answers.
-  globalThis.fetch = async () => Response.json({ plan: { itineraries: [null, { legs: "x", transfers: "y".repeat(9999), startTime: 1e99 }, { endTime: 1, transfers: 2, legs: [null, leg] }] } });
+  // A broken route is left out whole (never shown with a leg missing), and the good one still answers.
+  const good = { startTime: 0, endTime: 1, transfers: 2, legs: [leg] };
+  const broken = [null, [], {}, { ...good, legs: "x" }, { ...good, legs: [] }, { ...good, legs: [leg, null, leg] }, { ...good, endTime: 1e99 }, { ...good, startTime: undefined }, { ...good, legs: Array(31).fill(leg) }];
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: [...broken, good, { ...good, transfers: "y".repeat(9999) }] } });
   const mixed = JSON.parse((await direct()).text);
-  assert.deepEqual(mixed.itineraries.map((it) => [it.transfers, it.legs.length]), [[undefined, 0], [2, 1]]);
+  assert.deepEqual(mixed.itineraries.map((it) => [it.transfers, it.legs.length]), [[2, 1], [undefined, 1]]);
+  // All broken is an error, not "no routes".
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: broken } });
+  assert.equal((await direct()).isError, true);
   globalThis.fetch = async () => Response.json({ plan: { itineraries: "none" } });
   assert.equal(JSON.parse((await direct()).text).count, 0);
 });

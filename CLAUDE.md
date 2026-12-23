@@ -62,7 +62,7 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   `directions` calls, a place 400 characters (a geocode name is up to 300) with coordinates that exist, other
   texts 200. `numItineraries` and `maxWalkDistance` are brought into 1-10 and at most 10 000 m, not refused.
   Lengths are checked before `PLACE_RE`, which is quadratic on long digit runs. At most 10 routes of 30 legs go
-  back, each name one line, cut to 200 characters (geocode names 300), without hidden characters. None of this is a rate limit.
+  back, each name one line, cut to 200 characters (geocode names 300), without hidden characters. A route with a broken or missing part is left out whole, never shown with a leg missing. None of this is a rate limit.
 - Bus Nearby answers a date or time it can't read as if none was given, with no error (seen live 23 Dec 2026:
   "3pm" gave routes from now, "24/12/2026" gave today's). So `date` must be a real YYYY-MM-DD, and clear times
   ("3 p.m.", "15:00:00") are turned into HH:MM; anything else is refused. In `directions`, null and "" count as not
