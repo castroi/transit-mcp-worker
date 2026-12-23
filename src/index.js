@@ -24,9 +24,9 @@ const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 const MCP_PATH = "/mcp";
 const MAX_BATCH = 10;
 const MAX_GEOCODE_PER_BATCH = 2;
-const MAX_DIRECTIONS_PER_BATCH = 4;
-// A whole request, a batch included; a tool call takes a few hundred characters.
-const MAX_BODY_CHARS = 32_000;
+const MAX_DIRECTIONS_PER_BATCH = 2;
+// A whole request, a batch included; a tool call takes a few hundred bytes.
+const MAX_BODY_BYTES = 32_000;
 // A geocode description (up to 300) with its coordinates.
 const MAX_PLACE_CHARS = 400;
 // Any other text argument, and one name in Bus Nearby's answer.
@@ -297,7 +297,7 @@ async function nominatimSearch(q, locale, layer) {
       signal: AbortSignal.timeout(15000),
     })
   );
-  if (!res.ok) throw new Error(`Geocode API error: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(`Geocode API error: ${res.status}`);
   let data;
   try {
     data = await res.json();
@@ -357,14 +357,14 @@ function toResults(rows) {
     .forEach(({ r, rank }) => {
       const lat = parseFloat(r.lat);
       const lng = parseFloat(r.lon);
-      const id = r.place_id !== undefined ? String(r.place_id) : "";
+      const id = r.place_id !== undefined ? String(r.place_id).slice(0, 50) : "";
       // Same name at (almost) the same point is one place, even with two OSM ids.
       const dup = `${r.display_name}|${lat.toFixed(3)}|${lng.toFixed(3)}`;
       if ((id && seen.has(id)) || seen.has(dup)) return;
       seen.add(id);
       seen.add(dup);
       out.push({
-        description: r.display_name.slice(0, 300),
+        description: nameOf(r.display_name, 300),
         kind: KIND[rank],
         lat,
         lng,
@@ -468,9 +468,10 @@ const dateTimeFmt = new Intl.DateTimeFormat("sv-SE", {
   minute: "2-digit",
   hour12: false,
 });
-const hm = (ms) => (typeof ms === "number" ? timeFmt.format(new Date(ms)) : undefined);
+const isTime = (ms) => typeof ms === "number" && !Number.isNaN(new Date(ms).getTime());
+const hm = (ms) => (isTime(ms) ? timeFmt.format(new Date(ms)) : undefined);
 const localDateTime = (ms) =>
-  typeof ms === "number" ? `${dateTimeFmt.format(new Date(ms))} (${TZ})` : undefined;
+  isTime(ms) ? `${dateTimeFmt.format(new Date(ms))} (${TZ})` : undefined;
 const mins = (s) => (typeof s === "number" ? Math.round(s / 60) : undefined);
 // How far before now a requested time may be (a user asking at 17:15 for 17:10) before the result warns.
 const PAST_SLACK_MS = 10 * 60e3;
@@ -505,34 +506,37 @@ function placeArg(args, key) {
 function dateArg(args) {
   const v = requireString(args, "date", { optional: true });
   if (v === undefined) return undefined;
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : undefined;
-  if (!day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== v) {
+  const d = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:T00:00(?::00)?)?$/.exec(v.trim());
+  const ymd = d && `${d[1]}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}`;
+  const day = new Date(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== ymd) {
     throw new ToolInputError("'date' must be a real date in format YYYY-MM-DD (e.g., 2025-06-08)");
   }
-  return v;
+  return ymd;
 }
 
 // HH:MM. Bus Nearby takes "3pm" as now, and says nothing, so other clear forms are turned into HH:MM.
 function timeArg(args) {
   const v = requireString(args, "time", { optional: true });
   if (v === undefined) return undefined;
-  const t = /^(\d{1,2})(?::(\d{2})(?::\d{2})?)? ?([ap]m)?$/i.exec(v.trim());
+  const t = /^(\d{1,2})(?::(\d{2})(?::\d{2}(?:\.\d+)?)?)?\s*(?:([ap])\.?m\.?)?$/i.exec(v.trim());
   const half = t?.[3]?.toLowerCase();
   let hour = Number(t?.[1]);
   const minute = Number(t?.[2] ?? 0);
   const valid = t && minute < 60 && (half ? hour >= 1 && hour <= 12 : t[2] !== undefined && hour < 24);
   if (!valid) throw new ToolInputError("'time' must be in format HH:MM (e.g., 10:00)");
-  if (half) hour = (hour % 12) + (half === "pm" ? 12 : 0);
+  if (half) hour = (hour % 12) + (half === "p" ? 12 : 0);
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
-// Letters and commas; Bus Nearby knows upper case only.
+// Names between commas or spaces; Bus Nearby knows upper case only.
 function modeArg(args) {
-  const v = optional(args, "mode", "string", "WALK,TRANSIT");
-  if (v.length > MAX_TEXT_CHARS || !/^[A-Za-z_]+(?:, ?[A-Za-z_]+)*$/.test(v)) {
+  const v = requireString({ mode: "WALK,TRANSIT", ...args }, "mode");
+  const modes = v.toUpperCase().split(/[\s,]+/).filter(Boolean);
+  if (modes.length === 0 || !modes.every((mode) => /^[A-Z_]+$/.test(mode))) {
     throw new ToolInputError("'mode' must be modes separated by commas (e.g., 'WALK,TRANSIT')");
   }
-  return v.replaceAll(" ", "").toUpperCase();
+  return modes.join(",");
 }
 
 // Too many routes or too long a walk is brought into the limit, not refused: the answer is still the one asked for.
@@ -540,20 +544,30 @@ const itinerariesArg = (args) =>
   Math.min(Math.max(Math.round(optional(args, "numItineraries", "number", 3)), 1), MAX_ITINERARIES);
 
 function walkArg(args) {
-  const v = requireString({ maxWalkDistance: "1207", ...args }, "maxWalkDistance");
-  if (!/^\d+(?:\.\d+)?$/.test(v)) throw new ToolInputError("'maxWalkDistance' must be a number of meters (e.g., '1207')");
-  return Number(v) > MAX_WALK_METERS ? String(MAX_WALK_METERS) : v;
+  const given = args.maxWalkDistance ?? "1207";
+  const meters = /^(\d+(?:\.\d+)?) ?m?$/i.exec(String(given).slice(0, MAX_TEXT_CHARS).trim())?.[1];
+  if (meters === undefined) throw new ToolInputError("'maxWalkDistance' must be a number of meters (e.g., '1207')");
+  return Number(meters) > MAX_WALK_METERS ? String(MAX_WALK_METERS) : meters;
 }
 
-/** A name from Bus Nearby as it may reach a model: one line of a sane length, without hidden characters. */
-const nameOf = (v) =>
+/** A name from outside as it may reach a model: one line of a sane length, without hidden characters. */
+const nameOf = (v, max = MAX_TEXT_CHARS) =>
   typeof v === "string"
-    ? v.slice(0, MAX_TEXT_CHARS * 2).replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/\p{Cc}+/gu, " ").trim().slice(0, MAX_TEXT_CHARS)
+    ? v
+        .slice(0, max * 2)
+        .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+        .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
+        .trim()
+        .slice(0, max)
     : typeof v === "number"
       ? v
       : undefined;
 
-async function directions(args) {
+const isObject = (v) => typeof v === "object" && v !== null;
+
+async function directions(given) {
+  // Models fill an optional argument they don't need with null or "": that is not given.
+  const args = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null && v !== ""));
   const p = {
     fromPlace: placeArg(args, "fromPlace"),
     toPlace: placeArg(args, "toPlace"),
@@ -595,11 +609,12 @@ async function directions(args) {
 
   const res = await fetch(url.toString(), { signal: AbortSignal.timeout(20000) });
   if (!res.ok) {
-    throw new Error(`Directions API error: ${res.status} ${res.statusText}`);
+    throw new Error(`Directions API error: ${res.status}`);
   }
   const data = await res.json();
   const found = data?.plan?.itineraries;
-  const itineraries = Array.isArray(found) ? found : [];
+  // A broken route or leg is left out, so the good ones still answer.
+  const itineraries = Array.isArray(found) ? found.filter(isObject) : [];
 
   const compact = itineraries
     .slice()
@@ -611,9 +626,9 @@ async function directions(args) {
       departLocal: localDateTime(it.startTime),
       arriveLocal: localDateTime(it.endTime),
       durationMin: mins(it.duration),
-      transfers: it.transfers,
+      transfers: typeof it.transfers === "number" ? it.transfers : undefined,
       walkMeters: Math.round(it.walkDistance ?? 0),
-      legs: (it.legs ?? []).slice(0, MAX_LEGS).map((leg) => {
+      legs: (Array.isArray(it.legs) ? it.legs : []).filter(isObject).slice(0, MAX_LEGS).map((leg) => {
         const base = {
           mode: nameOf(leg.mode),
           depart: hm(leg.startTime),
@@ -650,7 +665,8 @@ const TOOLS = { geocode, directions };
 
 async function callTool(params, env, ctx) {
   const name = params?.name;
-  const handler = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
+  // A string only: an array would find the tool too, and pass the batch limits uncounted.
+  const handler = typeof name === "string" && Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
   if (!handler) {
     throw new RpcError(-32602, `Unknown tool: ${name}`);
   }
@@ -730,6 +746,20 @@ const json = (body, status = 200) =>
 
 const tooLarge = () => json(rpcError(null, -32600, "Request too large"), 413);
 
+/** The body as text, or null once it is over the limit: the rest is not read, whatever Content-Length says. */
+async function readBody(request) {
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  // Leaving the loop early cancels the stream.
+  for await (const chunk of request.body ?? []) {
+    bytes += chunk.byteLength;
+    if (bytes > MAX_BODY_BYTES) return null;
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 async function handleMcp(request, env, ctx) {
   if (request.method !== "POST") {
     // Stateless server: no server-initiated SSE stream and no sessions.
@@ -737,9 +767,8 @@ async function handleMcp(request, env, ctx) {
   }
   let body;
   try {
-    if (Number(request.headers.get("Content-Length")) > MAX_BODY_CHARS * 4) return tooLarge();
-    const text = await request.text();
-    if (text.length > MAX_BODY_CHARS) return tooLarge();
+    const text = await readBody(request);
+    if (text === null) return tooLarge();
     body = JSON.parse(text);
   } catch {
     return json(rpcError(null, -32700, "Parse error"), 400);

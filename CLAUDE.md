@@ -58,14 +58,15 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   so the time can't go in a description).
 - `directions` description tells models to pass the user's time exactly: requesting 13:55 for a
   13:54 train made Bus Nearby return a route 30 minutes slower than requesting 13:50.
-- Limits (the server is open to anyone, and Bus Nearby may block it): a request 32 000 characters, a batch 4
+- Limits (the server is open to anyone, and Bus Nearby may block it): a request 32 000 bytes (no more is read), a batch 2
   `directions` calls, a place 400 characters (a geocode name is up to 300) with coordinates that exist, other
   texts 200. `numItineraries` and `maxWalkDistance` are brought into 1-10 and at most 10 000 m, not refused.
   Lengths are checked before `PLACE_RE`, which is quadratic on long digit runs. At most 10 routes of 30 legs go
-  back, each name cut to 200 characters and without hidden characters. None of this is a rate limit.
+  back, each name one line, cut to 200 characters (geocode names 300), without hidden characters. None of this is a rate limit.
 - Bus Nearby answers a date or time it can't read as if none was given, with no error (seen live 23 Dec 2026:
   "3pm" gave routes from now, "24/12/2026" gave today's). So `date` must be a real YYYY-MM-DD, and clear times
-  ("3pm", "15:00:00") are turned into HH:MM; anything else is refused. It answers lower-case modes with 404, so
+  ("3 p.m.", "15:00:00") are turned into HH:MM; anything else is refused. In `directions`, null and "" count as not
+  given: kid-llm tells the model only that a tool failed, so a call refused without need costs an answer. It answers lower-case modes with 404, so
   they are sent in upper case.
 - These rules are not in the tool descriptions: a changed definition turns the tool off in kid-llm until a
   parent approves it.
