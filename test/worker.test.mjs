@@ -132,8 +132,7 @@ test("protocol errors", async () => {
   assert.equal((await worker.fetch(new Request("https://x/other"))).status, 404);
 });
 
-test("CORS: allowed origin gets preflight and headers", async () => {
-  const app = "https://kid-llm.vercel.app";
+for (const app of ["https://kid-llm.vercel.app", "https://paia-umber.vercel.app"]) test(`CORS: ${app} gets preflight and headers`, async () => {
   const pre = await worker.fetch(
     new Request("https://x/mcp", {
       method: "OPTIONS",
