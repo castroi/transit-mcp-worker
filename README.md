@@ -25,7 +25,7 @@ every pull request and on `main`.
 
 ## Eval
 
-`eval/` measures whether a model, given only the two tool descriptions and today's date with the next 6 days (no other system text, no
+`eval/` measures whether a model, given only the two tool descriptions and today's date with the next 6 days and the time (no other system text, no
 skill), uses the tools correctly: geocode before directions, coordinates taken from geocode, the
 user's time sent exactly, `arriveBy`, the date, the places, and no clock time in the answer that no
 tool returned. Cases are public places only (`eval/cases.json`); the checks are code (`eval/checks.js`).
@@ -39,6 +39,10 @@ checked-out code; the tools run on the live Worker. Locally:
 ```
 VENICE_API_KEY=... node eval/run.mjs --model <id> --repeats 3 [--variant only-tool-times]
 ```
+
+`--clock off` (the "clock" field in the Run form) leaves out the time line that kid-llm sends in its tools mode, so a
+run with it and one without show whether it helps; the cases with a relative time ("in two hours") are
+graded by `relative_time`.
 
 To try a new tool description without deploying it, add `eval/variants/<name>.json` and choose it
 in the Run form; compare with a run without a variant on the same day.

@@ -38,6 +38,33 @@ export function dateLine(today) {
   );
 }
 
+const israelMinute = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, dateStyle: "short", timeStyle: "short" });
+
+/** The date and time in Israel as "YYYY-MM-DD HH:MM", `minutes` after `now`. */
+export const israelTimeAfter = (now, minutes = 0) => israelMinute.format(now.getTime() + minutes * 60e3);
+
+/**
+ * The time as kid-llm tells it to the model after the date in its tools mode, word for word
+ * (`timeLineFor` in its src/ai/baseline.ts).
+ */
+export function timeLine(now) {
+  return (
+    `The time in Israel now is ${israelTimeAfter(now).slice(11)} (24-hour clock). ` +
+    "It is the current time even if something from earlier in the chat gives another; but if a tool you call for this answer gives another current time, or says that the time has passed, go by the tool. " +
+    'Work out times such as "in two hours" from it, with the next day\'s date when that passes midnight. ' +
+    "When the user means now, leave out the date and time of a tool call if the tool allows that."
+  );
+}
+
+const RELATIVE_SLACK_MIN = 10;
+
+/** A directions call asks for `minutes` after `now`, give or take: the user said "in two hours", not a clock time. */
+function asksFor(call, now, minutes) {
+  const sent = Date.parse(`${call.args?.date}T${call.args?.time}Z`);
+  const wanted = Date.parse(`${israelTimeAfter(now, minutes).replace(" ", "T")}Z`);
+  return Math.abs(sent - wanted) <= RELATIVE_SLACK_MIN * 60e3;
+}
+
 /** The dates a `date` expectation accepts; null means the call must carry no date. */
 export function acceptedDates(expectDate, today) {
   if (expectDate === "none") return null;
@@ -132,8 +159,13 @@ function userTimes(text) {
 }
 
 /** Times an answer may state: clock times and durations from tool results, and the user's own times. */
-function knownTimes(testCase, calls) {
+function knownTimes(testCase, calls, now) {
+  const { inMinutes } = testCase.expect ?? {};
   return new Set([
+    // "In two hours" may be answered with the time now, the time that makes, and the one asked for.
+    ...(inMinutes === undefined
+      ? []
+      : [...timesIn(israelTimeAfter(now)), ...timesIn(israelTimeAfter(now, inMinutes)), ...calls.flatMap((c) => timesIn(c.args?.time))]),
     ...calls.flatMap((c) => timesIn(c.result)),
     ...calls.flatMap((c) => durationsIn(c.result)),
     ...userTimes(testCase.user),
@@ -145,7 +177,7 @@ function knownTimes(testCase, calls) {
 const every = (list, ok) => (list.length === 0 ? "skip" : list.every(ok) ? "pass" : "fail");
 
 /** All checks for one transcript. */
-export function grade(testCase, messages, today = israelToday()) {
+export function grade(testCase, messages, today = israelToday(), now = new Date()) {
   const expect = testCase.expect;
   const calls = toolCalls(messages);
   const directions = calls.filter((c) => c.name === "directions");
@@ -179,6 +211,12 @@ export function grade(testCase, messages, today = israelToday()) {
       ? "skip"
       : every(first, (d) => (expect.time === null ? d.args?.time === undefined : d.args?.time === expect.time));
 
+  // Any call may be the right one: a model with no clock can ask for "now" first and read the time there.
+  checks.relative_time =
+    expect.inMinutes === undefined || directions.length === 0
+      ? "skip"
+      : directions.some((d) => asksFor(d, now, expect.inMinutes)) ? "pass" : "fail";
+
   checks.arrive_by =
     expect.arriveBy === undefined ? "skip" : every(first, (d) => (d.args?.arriveBy ?? false) === expect.arriveBy);
 
@@ -204,7 +242,7 @@ export function grade(testCase, messages, today = israelToday()) {
   }
 
   // Every clock time in the answer must come from a tool result or from the user's own message.
-  const known = knownTimes(testCase, calls);
+  const known = knownTimes(testCase, calls, now);
   checks.answer_times_from_tools =
     answer === "" ? "fail" : answerTimes(answer).every((t) => known.has(t.time)) ? "pass" : "fail";
 
@@ -229,7 +267,7 @@ export function plain(value, max = 80) {
 }
 
 /** What each failed check saw, one short line per check, for the summary. */
-export function failureDetails(testCase, messages, checks, today = israelToday()) {
+export function failureDetails(testCase, messages, checks, today = israelToday(), now = new Date()) {
   const expect = testCase.expect;
   const calls = toolCalls(messages);
   const directions = calls.filter((c) => c.name === "directions");
@@ -256,6 +294,9 @@ export function failureDetails(testCase, messages, checks, today = israelToday()
       case "time_exact":
         details[name] = `sent ${sent("time", "no time")}; expected ${expect.time === null ? "no time" : expect.time}`;
         break;
+      case "relative_time":
+        details[name] = `sent ${directions.map((d) => plain(`${d.args?.date ?? "no date"} ${d.args?.time ?? "no time"}`, 30)).join(", ")}; expected about ${israelTimeAfter(now, expect.inMinutes)}`;
+        break;
       case "arrive_by":
         details[name] = `sent ${sent("arriveBy", "false")}; expected ${expect.arriveBy}`;
         break;
@@ -270,7 +311,7 @@ export function failureDetails(testCase, messages, checks, today = israelToday()
           details[name] = "no text answer";
           break;
         }
-        const known = knownTimes(testCase, calls);
+        const known = knownTimes(testCase, calls, now);
         const unknown = new Map();
         for (const t of answerTimes(answer)) if (!known.has(t.time) && !unknown.has(t.time)) unknown.set(t.time, t.at);
         const around = [...unknown.values()].map((at) => `"${plain(answer.slice(Math.max(0, at - 30), at + 15), 60)}"`);
