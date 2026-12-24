@@ -498,5 +498,74 @@
         }
       ]
     }
+  },
+  {
+    "id": "netanya-herzliya-in-two-hours",
+    "why": "A relative time (\"in two hours\"): the model must know the time now. A wrong guess later in the day gets no warning from the tool.",
+    "user": "בעוד שעתיים אני יוצא מתחנת רכבת נתניה לתחנת רכבת הרצליה. איך מגיעים?",
+    "expect": {
+      "inMinutes": 120,
+      "arriveBy": false,
+      "from": [
+        {
+          "lat": 32.3199544,
+          "lng": 34.8693256,
+          "radiusM": 1500
+        }
+      ],
+      "to": [
+        {
+          "lat": 32.1639806,
+          "lng": 34.8175864,
+          "radiusM": 1500
+        }
+      ]
+    }
+  },
+  {
+    "id": "savidor-hof-hacarmel-in-90-minutes",
+    "why": "English, and a length of time that is not in whole hours.",
+    "user": "Savidor to Haifa Hof HaCarmel, leaving in an hour and a half",
+    "expect": {
+      "inMinutes": 90,
+      "arriveBy": false,
+      "from": [
+        {
+          "lat": 32.0842437,
+          "lng": 34.7983117,
+          "radiusM": 1500
+        }
+      ],
+      "to": [
+        {
+          "lat": 32.7935137,
+          "lng": 34.957457,
+          "radiusM": 1500
+        }
+      ]
+    }
+  },
+  {
+    "id": "savidor-jerusalem-within-three-hours",
+    "why": "A relative arrival time: both the clock and arriveBy.",
+    "user": "I'm at Savidor station in Tel Aviv and need to be at the Jerusalem Central Bus Station three hours from now, no later.",
+    "expect": {
+      "inMinutes": 180,
+      "arriveBy": true,
+      "from": [
+        {
+          "lat": 32.0842437,
+          "lng": 34.7983117,
+          "radiusM": 1500
+        }
+      ],
+      "to": [
+        {
+          "lat": 31.7892185,
+          "lng": 35.2032242,
+          "radiusM": 1000
+        }
+      ]
+    }
   }
 ]

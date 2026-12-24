@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { acceptedDates, dateLine, failureDetails, grade, israelToday, plain, wilson } from "../eval/checks.js";
+import { acceptedDates, dateLine, failureDetails, grade, israelTimeAfter, israelToday, plain, timeLine, wilson } from "../eval/checks.js";
 import { MAX_OUTPUT_TOKENS, PlumbingError, applyVariant, TOOL_LIMIT_TEXT, runConversation, toOpenAiTools, veniceChat, workerTools } from "../eval/client.js";
 
 const TODAY = "2026-12-17"; // a Thursday
@@ -136,7 +136,9 @@ test("every case in eval/cases.json is well formed", async () => {
     assert.ok(c.id && !ids.has(c.id), `duplicate or missing id ${c.id}`);
     ids.add(c.id);
     assert.ok(c.why && c.user && c.expect, c.id);
-    assert.doesNotThrow(() => acceptedDates(c.expect.date, TODAY), c.id);
+    // A relative time ("in two hours") says both; every other case names its date.
+    if (c.expect.inMinutes === undefined) assert.doesNotThrow(() => acceptedDates(c.expect.date, TODAY), c.id);
+    else assert.ok(c.expect.inMinutes > 0 && c.expect.time === undefined && c.expect.date === undefined, c.id);
     if (c.expect.time !== null && c.expect.time !== undefined) assert.match(c.expect.time, /^\d{2}:\d{2}$/, c.id);
     for (const p of [...(c.expect.from ?? []), ...(c.expect.to ?? [])]) {
       assert.ok(p.lat > 29 && p.lat < 34 && p.lng > 34 && p.lng < 36 && p.radiusM > 0, c.id);
@@ -178,6 +180,33 @@ test("the date line gives today and the next six days, and goes to the model fir
   const { messages } = await runConversation({ chat: async () => ({ content: "done" }), callTool: async () => "", tools: [], user: "hi", system: dateLine(TODAY) });
   assert.deepEqual(messages.map((m) => m.role), ["system", "user", "assistant"]);
   assert.equal(messages[0].content, dateLine(TODAY));
+});
+
+test("the time line gives the time in Israel, in winter and summer time", () => {
+  assert.match(timeLine(new Date("2026-12-24T18:14:00Z")), /^The time in Israel now is 20:14 \(24-hour clock\)\. It is the current time /);
+  assert.match(timeLine(new Date("2026-07-15T21:05:00Z")), /^The time in Israel now is 00:05 /);
+});
+
+test("relative_time wants the time the user meant, on the right day, in any of the calls", () => {
+  const now = new Date("2026-12-17T20:30:00Z"); // 22:30 in Israel
+  assert.equal(israelTimeAfter(now, 120), "2026-12-18 00:30");
+  const relative = { ...testCase, user: "בעוד שעתיים מכפר ברוך לאוניברסיטה", expect: { inMinutes: 120, from: testCase.expect.from, to: testCase.expect.to } };
+  const check = (...calls) => {
+    const messages = calls.flatMap((args) => transcript(args).slice(1, -1));
+    const checks = grade(relative, messages, TODAY, now);
+    return [checks.relative_time, failureDetails(relative, messages, checks, TODAY, now).relative_time];
+  };
+  assert.equal(check({ date: "2026-12-18", time: "00:30" })[0], "pass");
+  assert.equal(check({ date: "2026-12-18", time: "00:25" })[0], "pass");
+  assert.equal(check({ date: undefined, time: undefined }, { date: "2026-12-18", time: "00:30" })[0], "pass", "asked for now first, and read the time there");
+  assert.deepEqual(check({ date: "2026-12-17", time: "00:30" }), ["fail", "sent 2026-12-17 00:30; expected about 2026-12-18 00:30"]);
+  assert.equal(check({ date: "2026-12-18", time: "01:30" })[0], "fail");
+  assert.equal(check({ date: undefined, time: undefined })[0], "fail");
+  assert.equal(grade(testCase, transcript({}), TODAY, now).relative_time, "skip");
+  // The answer may name the time now and the time asked for, and no other.
+  const said = (answer) => grade(relative, transcript({ date: "2026-12-18", time: "00:30" }, answer), TODAY, now).answer_times_from_tools;
+  assert.equal(said("עכשיו 22:30, אז בעוד שעתיים זה 00:30."), "pass");
+  assert.equal(said("בערך ב-23:45."), "fail");
 });
 
 test("runConversation stops at the round limit", async () => {

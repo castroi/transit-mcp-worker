@@ -24,6 +24,12 @@ on:
         required: false
         default: ""
         type: string
+      clock:
+        description: "Tell the model the time, as kid-llm does (off = date only)"
+        required: true
+        default: "on"
+        type: choice
+        options: ["on", "off"]
 
 permissions:
   contents: read
@@ -54,7 +60,8 @@ jobs:
           REPEATS: ${{ inputs.repeats }}
           CASES: ${{ inputs.cases }}
           VARIANT: ${{ inputs.variant }}
-        run: node eval/run.mjs --model "$MODEL" --repeats "$REPEATS" --cases "$CASES" --variant "$VARIANT"
+          CLOCK: ${{ inputs.clock }}
+        run: node eval/run.mjs --model "$MODEL" --repeats "$REPEATS" --cases "$CASES" --variant "$VARIANT" --clock "$CLOCK"
       - name: Keep transcripts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Runs the transit tool eval: each case through a model on Venice, tools called on the live Worker.
-// Usage: VENICE_API_KEY=... node eval/run.mjs --model <id>[,<id>...] [--repeats 3] [--cases id,id]
+// Usage: VENICE_API_KEY=... node eval/run.mjs --model <id>[,<id>...] [--repeats 3] [--cases id,id] [--clock on|off]
 //        [--worker https://transit-mcp.foondy.uk/mcp] [--out eval/out]
 // The tool descriptions come from this checkout (src/index.js), so a description change is measured
 // before it is deployed; the tools themselves run on the live Worker, which reaches Bus Nearby.
 import { readFile, mkdir, writeFile, appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import worker from "../src/index.js";
-import { dateLine, failureDetails, grade, israelToday, wilson } from "./checks.js";
+import { dateLine, failureDetails, grade, israelToday, timeLine, wilson } from "./checks.js";
 import { PlumbingError, applyVariant, runConversation, toOpenAiTools, veniceChat, workerTools } from "./client.js";
 
 const { values: opts } = parseArgs({
@@ -16,6 +16,8 @@ const { values: opts } = parseArgs({
     repeats: { type: "string", default: "3" },
     cases: { type: "string", default: "" },
     variant: { type: "string", default: "" },
+    // Whether the model is told the time after the date, as kid-llm does in its tools mode.
+    clock: { type: "string", default: "on" },
     worker: { type: "string", default: "https://transit-mcp.foondy.uk/mcp" },
     out: { type: "string", default: new URL("./out", import.meta.url).pathname },
   },
@@ -34,6 +36,11 @@ if (models.length > 3) {
 const repeats = Number(opts.repeats);
 if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10) {
   console.error("--repeats must be a whole number from 1 to 10.");
+  process.exit(2);
+}
+
+if (!["on", "off"].includes(opts.clock)) {
+  console.error("--clock must be on or off.");
   process.exit(2);
 }
 
@@ -80,12 +87,13 @@ for (const model of models) {
   for (const testCase of cases) {
     for (let run = 1; run <= repeats; run++) {
       const started = Date.now();
+      const now = new Date(started);
       const row = { model, case: testCase.id, run };
       let transcript;
       try {
-        transcript = await runConversation({ chat, callTool, tools, user: testCase.user, system: dateLine(today) });
-        row.checks = grade(testCase, transcript.messages, today);
-        row.details = failureDetails(testCase, transcript.messages, row.checks, today);
+        transcript = await runConversation({ chat, callTool, tools, user: testCase.user, system: opts.clock === "on" ? `${dateLine(today)} ${timeLine(now)}` : dateLine(today) });
+        row.checks = grade(testCase, transcript.messages, today, now);
+        row.details = failureDetails(testCase, transcript.messages, row.checks, today, now);
         if (transcript.stoppedAtLimit) row.stoppedAtLimit = true;
         const lastFinish = transcript.finishReasons.at(-1);
         if (lastFinish && lastFinish !== "stop") row.finishReason = lastFinish;
@@ -111,7 +119,7 @@ console.log("\n" + summary);
 
 function summarize(rows) {
   const pct = (x) => `${(x * 100).toFixed(2)}%`;
-  const lines = [`# Transit tool eval (${today}, ${repeats} run(s) per case, variant: ${opts.variant || "none"})`, ""];
+  const lines = [`# Transit tool eval (${today}, ${repeats} run(s) per case, variant: ${opts.variant || "none"}, clock: ${opts.clock})`, ""];
   // Cases without a date mean "today": on Friday or Saturday Shabbat changes the routes and answers.
   if ([5, 6].includes(new Date(`${today}T12:00:00Z`).getUTCDay())) {
     lines.push("Warning: run on Friday or Saturday. Cases without a date get Shabbat routes; compare only with runs from Sunday to Thursday.", "");

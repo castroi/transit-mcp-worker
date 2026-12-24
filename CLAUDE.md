@@ -74,13 +74,15 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   and on `main`. Cloudflare deploys `main` without waiting for them. Add tests with every change.
 - Eval (`eval/`): cases (public places only, never a user's real chat), code checks, and a plain
   OpenAI-compatible client for Venice (`include_venice_system_prompt: false`, no
-  skill; the only system text is the date line, `dateLine` in `eval/checks.js`, word for word as kid-llm sends it). Tool descriptions come from the checkout; tools run on the live Worker (GitHub Actions
+  skill; the only system text is the date line and, unless the run's `clock` is off, the time line: `dateLine` and `timeLine` in `eval/checks.js`, word for word as kid-llm sends them in its tools mode; change them together). Tool descriptions come from the checkout; tools run on the live Worker (GitHub Actions
   can't reach Bus Nearby directly). Started by hand from Actions (`eval.yml`). The `VENICE_API_KEY`
   secret lives in the `eval` environment (main only, owner approval), so code on another branch
   can't read it. Spending limits: max 3 models per run, 1-10 repeats, 4000 output tokens per reply,
   4 tool calls per round and 12 per conversation; geocode answers are reused within a run. Actions
   are pinned to commit IDs. The summary lists, for each failed check, what the model sent or wrote
-  (made plain: no markdown characters, short). Time, `arriveBy` and date are graded on the first
+  (made plain: no markdown characters, short). A relative time ("in two hours", `inMinutes` in a
+  case) is graded by `relative_time`: any directions call within 10 minutes of it, so a model that asks for now first and
+  reads the time there passes. Time, `arriveBy` and date are graded on the first
   directions call (later calls may explore other times). Answers may state tool times, trip
   durations (`durationMin` as H:MM) and the user's own times (also as 12-hour twins). Answer times are read
   with AM/PM ("8:36 PM" = 20:36, e.g. the `now` time). Cases with a
