@@ -796,7 +796,7 @@ async function handleMcp(request, env, ctx) {
 
 // Browser apps allowed to call /mcp. Requests without an Origin header
 // (server-side clients such as Claude's connectors) are always allowed.
-const ALLOWED_ORIGINS = ["https://kid-llm.vercel.app"];
+const ALLOWED_ORIGINS = ["https://kid-llm.vercel.app", "https://paia-umber.vercel.app"];
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",

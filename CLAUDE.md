@@ -8,7 +8,8 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
 
 - `https://transit-mcp.foondy.uk/mcp` (custom domain, set in `wrangler.jsonc` `routes`)
 - `https://transit-mcp-worker.idan-castro.workers.dev/mcp`
-- Used by the Claude connector and by the web app `https://kid-llm.vercel.app`.
+- Used by the Claude connector and by the web apps `https://kid-llm.vercel.app` and
+  `https://paia-umber.vercel.app`.
 
 ## Deploy
 
@@ -25,7 +26,7 @@ Port of Shmuelmb/busnearby-mcp plus the patches from castroi/transit-mcp (the ol
   stateless, JSON replies; GET returns 405) is hand-written on purpose: CPU budget (10 ms per request
   on the free plan) and no npm install. Cloudflare's `createMcpHandler` options such as
   `allowedHostnames`/`corsOptions` do not exist here; do not suggest them.
-- CORS: only origins in `ALLOWED_ORIGINS` (currently `https://kid-llm.vercel.app`). Other browser
+- CORS: only origins in `ALLOWED_ORIGINS` (currently `https://kid-llm.vercel.app` and `https://paia-umber.vercel.app`). Other browser
   origins get 403. Requests without an `Origin` header (server-side clients such as Claude
   connectors) always pass. Add new app domains to `ALLOWED_ORIGINS`.
 - No authentication (public transit data). Anyone may call it, so protect upstream identities:
