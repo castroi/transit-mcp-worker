@@ -394,3 +394,106 @@ test("directions output starts with now, and warns for a past date", async () =>
   })));
   assert.equal(future.warning, undefined);
 });
+
+const direct = async (extra = {}) => {
+  const r = await rpc("tools/call", { name: "directions", arguments: { fromPlace: "A::32,34", toPlace: "B::31,35", ...extra } });
+  return { isError: r.result.isError === true, text: toolText(r), sent: calls.length ? new URL(calls.at(-1).url).searchParams : undefined };
+};
+
+test("directions sends a clear time as HH:MM: Bus Nearby takes one it can't read as now", async () => {
+  for (const [given, sent] of [["15:00", "15:00"], ["9:05", "09:05"], ["15:00:00", "15:00"], ["3pm", "15:00"], ["3:30 PM", "15:30"], ["12am", "00:00"], ["12:15 pm", "12:15"],
+    ["3 p.m.", "15:00"], ["3:00  P.M.", "15:00"], ["3:00\u202fPM", "15:00"], ["15:00:00.000", "15:00"]]) {
+    assert.equal((await direct({ date: "2099-01-01", time: given })).sent.get("time"), sent, given);
+  }
+  for (const given of ["2099-01-05", " 2099-01-05 ", "2099-1-5", "2099-01-05T00:00:00"]) {
+    assert.equal((await direct({ date: given, time: "10:00" })).sent.get("date"), "2099-01-05", given);
+  }
+});
+
+test("directions refuses what it can't pass on safely, before calling Bus Nearby", async () => {
+  const bad = [
+    ...["15", "24:00", "10:60", "13pm", "0am", "noon", "15:00 or 16:00"].map((time) => ({ date: "2099-01-01", time })),
+    ...["24/12/2099", "12-24-2099", "2099-02-30", "2099-01-01T15:00", "tomorrow"].map((date) => ({ date, time: "10:00" })),
+    { fromPlace: "A".repeat(400) + "::32,34" },
+    { fromPlace: "1".repeat(20000) },
+    { toPlace: "B::999,34" },
+    { toPlace: "B::32,-181" },
+    { mode: "WALK;DROP" },
+    { mode: " , " },
+    { mode: "A".repeat(201) },
+    { maxWalkDistance: "-1" },
+    { maxWalkDistance: "far" },
+  ];
+  for (const args of bad) assert.equal((await direct(args)).isError, true, JSON.stringify(args).slice(0, 80));
+  assert.equal(calls.length, 0);
+});
+
+test("directions brings the number of routes and the walk into its limits, and modes into upper case", async () => {
+  const wild = (await direct({ numItineraries: 1e9, maxWalkDistance: "9999999", mode: "bus, walk" })).sent;
+  assert.deepEqual([wild.get("numItineraries"), wild.get("maxWalkDistance"), wild.get("mode")], ["10", "10000", "BUS,WALK"]);
+  assert.equal((await direct({ numItineraries: -4 })).sent.get("numItineraries"), "1");
+  const usual = (await direct({ numItineraries: 5, maxWalkDistance: "500" })).sent;
+  assert.deepEqual([usual.get("numItineraries"), usual.get("maxWalkDistance"), usual.get("mode")], ["5", "500", "WALK,TRANSIT"]);
+  assert.equal((await direct({ mode: "WALK , TRANSIT," })).sent.get("mode"), "WALK,TRANSIT");
+  assert.equal((await direct({ maxWalkDistance: " 500m" })).sent.get("maxWalkDistance"), "500");
+  assert.equal((await direct({ maxWalkDistance: 500 })).sent.get("maxWalkDistance"), "500");
+  // null and "" are not given.
+  const empty = (await direct({ mode: "", maxWalkDistance: null, date: "", time: "", numItineraries: null, locale: "" })).sent;
+  assert.deepEqual([empty.get("mode"), empty.get("maxWalkDistance"), empty.get("numItineraries"), empty.get("locale"), empty.has("date")], ["WALK,TRANSIT", "1207", "3", "he", false]);
+  // The longest name geocode gives still fits.
+  assert.equal((await direct({ fromPlace: "א".repeat(300) + "::32.1234567,34.1234567" })).isError, false);
+});
+
+test("names from Bus Nearby are cut and cleaned, and there are no more routes and legs than the limits", async () => {
+  const leg = { mode: "BUS", from: { name: "x".repeat(5000), stopCode: 17046 }, to: { name: "תל\u200b אביב\n\u2028שורה" }, headsign: "\u202eevil", routeShortName: "480" };
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: Array(50).fill({ startTime: 0, endTime: 1, legs: Array(30).fill(leg) }) } });
+  const out = JSON.parse((await direct()).text);
+  assert.equal(out.count, 10);
+  assert.equal(out.itineraries[0].legs.length, 30);
+  const { from, to, headsign, line, fromStopCode } = out.itineraries[0].legs[0];
+  assert.deepEqual([from.length, to, headsign, line, fromStopCode], [200, "תל אביב שורה", "evil", "480", 17046]);
+  // A broken route is left out whole (never shown with a leg missing), and the good one still answers.
+  const good = { startTime: 0, endTime: 1, transfers: 2, legs: [leg] };
+  const broken = [null, [], {}, { ...good, legs: "x" }, { ...good, legs: [] }, { ...good, legs: [leg, null, leg] }, { ...good, endTime: 1e99 }, { ...good, startTime: undefined }, { ...good, legs: Array(31).fill(leg) }];
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: [...broken, good, { ...good, transfers: "y".repeat(9999) }] } });
+  const mixed = JSON.parse((await direct()).text);
+  assert.deepEqual(mixed.itineraries.map((it) => [it.transfers, it.legs.length]), [[2, 1], [undefined, 1]]);
+  // All broken is an error, not "no routes".
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: broken } });
+  assert.equal((await direct()).isError, true);
+  globalThis.fetch = async () => Response.json({ plan: { itineraries: "none" } });
+  assert.equal(JSON.parse((await direct()).text).count, 0);
+});
+
+test("a request that is too large, and too many directions in one batch, are refused", async () => {
+  const large = await post({ jsonrpc: "2.0", id: 1, method: "ping", params: { x: "x".repeat(40000) } });
+  assert.equal(large.status, 413);
+  const dir = (id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "directions", arguments: { fromPlace: "A::32,34", toPlace: "B::31,35" } } });
+  assert.equal((await post([1, 2, 3].map(dir))).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await post([1, 2].map(dir))).status, 200);
+  // A name in an array finds no tool, so it can't pass the limits uncounted.
+  calls = [];
+  const odd = await (await post([1, 2, 3].map((id) => ({ ...dir(id), params: { ...dir(id).params, name: ["directions"] } })))).json();
+  assert.deepEqual(odd.map((r) => r.error.code), [-32602, -32602, -32602]);
+  assert.equal(calls.length, 0);
+});
+
+test("a body with no length is read no further than the limit", async () => {
+  let read = 0;
+  const body = new ReadableStream({ pull: (c) => (read++ > 1000 ? c.close() : c.enqueue(new Uint8Array(10000).fill(120))) });
+  const res = await worker.fetch(new Request("https://x/mcp", { method: "POST", body, duplex: "half" }));
+  assert.equal(res.status, 413);
+  assert.ok(read < 10, `${read} chunks read`);
+  // Hebrew split between chunks is read whole.
+  const bytes = new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: "חיפה", method: "ping" }));
+  const split = new ReadableStream({ start: (c) => (bytes.forEach((b) => c.enqueue(new Uint8Array([b]))), c.close()) });
+  assert.deepEqual(await (await worker.fetch(new Request("https://x/mcp", { method: "POST", body: split, duplex: "half" }))).json(), { jsonrpc: "2.0", id: "חיפה", result: {} });
+});
+
+test("geocode names are one line without hidden characters", async () => {
+  nominatimReturns([{ place_id: "9".repeat(5000), lat: "32.8", lon: "35.0", display_name: "רמב\"ם\u200b\u202e,\nחיפה\u{e0041}" }]);
+  const [place] = JSON.parse((await geocode("עין גדי")).text).results;
+  assert.equal(place.description, 'רמב"ם, חיפה');
+  assert.equal(place.place_id.length, 50);
+});
